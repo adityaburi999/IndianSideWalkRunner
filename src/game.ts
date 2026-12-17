@@ -163,6 +163,8 @@ export class IndianRunnerGame {
   private player: PlayerRig;
   private glbRunner: THREE.Group | null = null;
   private runnerMixer: THREE.AnimationMixer | null = null;
+  private runnerActions: Record<string, THREE.AnimationAction> = {};
+  private currentAnim = '';
   private chasers: THREE.Group[] = [];
   private introScene: IntroGangScene | null = null;
   private segments: THREE.Group[] = [];
@@ -269,11 +271,26 @@ export class IndianRunnerGame {
     if (!glbModels.runnerScene || this.glbRunner) return;
     this.glbRunner = glbModels.runnerScene;
     this.player.group.add(this.glbRunner);
+    this.player.body.visible = false;
     if (glbModels.runnerClips.length > 0) {
       this.runnerMixer = new THREE.AnimationMixer(this.glbRunner);
-      const action = this.runnerMixer.clipAction(glbModels.runnerClips[0]);
-      action.play();
+      glbModels.runnerClips.forEach((clip) => {
+        if (this.runnerMixer) {
+          this.runnerActions[clip.name] = this.runnerMixer.clipAction(clip);
+        }
+      });
+      this.setRunnerAnim('Idle');
     }
+  }
+
+  private setRunnerAnim(name: string): void {
+    if (this.currentAnim === name) return;
+    const next = this.runnerActions[name];
+    if (!next) return;
+    const prev = this.runnerActions[this.currentAnim];
+    if (prev) prev.fadeOut(0.15);
+    next.reset().fadeIn(0.15).play();
+    this.currentAnim = name;
   }
 
   public getBestScore(): number {
@@ -281,10 +298,13 @@ export class IndianRunnerGame {
   }
 
   private setupLights(): void {
-    const hemi = new THREE.HemisphereLight(0xffd180, 0x311b92, 1.05);
+    const amb = new THREE.AmbientLight(0xffffff, 0.78);
+    this.scene.add(amb);
+
+    const hemi = new THREE.HemisphereLight(0xffd180, 0x311b92, 0.85);
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(0xffb74d, 1.45);
+    const sun = new THREE.DirectionalLight(0xffb74d, 1.35);
     sun.position.set(12, 22, 10);
     this.scene.add(sun);
   }
@@ -452,6 +472,10 @@ export class IndianRunnerGame {
     this.player.jetpack.visible = false;
     this.player.tauntFinger.visible = false;
     this.chasers.forEach((c) => (c.visible = false));
+    if (this.glbRunner) {
+      this.glbRunner.rotation.set(0, 0, 0);
+      this.glbRunner.scale.set(1, 1, 1);
+    }
 
     this.speed = 19;
     this.distance = 0;
@@ -747,9 +771,10 @@ export class IndianRunnerGame {
     const elapsed = 3.2 - this.introTimer;
 
     if (elapsed < 1.1) {
-      // Walk up to gangsters and flash cheeky finger!
       const k = elapsed / 1.1;
       this.player.group.position.z = 1.5 - k * 3.5;
+      this.setRunnerAnim('Walk');
+      if (this.glbRunner) this.glbRunner.rotation.y = 0;
       this.runCycle += dt * 8;
       this.animatePlayer(dt);
       this.camera.position.set(2.4, 2.2, 1.5);
@@ -757,12 +782,15 @@ export class IndianRunnerGame {
     } else if (elapsed < 2.1) {
       if (this.introStage === 0) {
         this.introStage = 1;
+        this.setRunnerAnim('Idle');
+        if (this.glbRunner) this.glbRunner.rotation.y = 0;
         this.player.tauntFinger.visible = true;
         this.player.rightArm.rotation.x = -1.6;
         this.player.rightElbow.rotation.x = -0.5;
         sound.playHorn();
         this.cb.onToast('🖕 TATA BHAI-LOG!!');
       }
+      if (this.runnerMixer) this.runnerMixer.update(dt);
       if (this.introScene) {
         this.introScene.gangsters.forEach((g, idx) => {
           g.body.position.y = Math.abs(Math.sin(elapsed * 14 + idx)) * 0.35;
@@ -775,6 +803,7 @@ export class IndianRunnerGame {
     } else {
       if (this.introStage === 1) {
         this.introStage = 2;
+        this.setRunnerAnim('Run');
         this.player.tauntFinger.visible = false;
         sound.playViralScream();
         this.cb.onToast('🤬 OYE RUKK!! BHAAG!!');
@@ -1167,29 +1196,21 @@ export class IndianRunnerGame {
   }
 
   private animatePlayer(dt: number): void {
-    const useGlb =
-      this.glbRunner !== null &&
-      (this.state === 'PLAYING' || this.state === 'START') &&
-      this.jetpackTimer <= 0;
-
     if (this.glbRunner) {
-      this.glbRunner.visible = useGlb;
-      this.player.body.visible = !useGlb;
-    }
-
-    if (useGlb && this.glbRunner) {
-      if (this.runnerMixer && !this.isJumping && !this.isSliding) {
-        this.runnerMixer.update(dt * Math.max(0.8, this.speed / 19));
+      this.glbRunner.visible = true;
+      this.player.body.visible = false;
+      if (this.state === 'START') {
+        this.setRunnerAnim('Idle');
+      } else if (this.state === 'PLAYING') {
+        this.setRunnerAnim('Run');
+      }
+      if (this.runnerMixer && !this.isJumping && !this.isSliding && this.jetpackTimer <= 0) {
+        this.runnerMixer.update(dt * (this.state === 'START' ? 1 : Math.max(0.85, this.speed / 19)));
       }
       const targetScaleY = this.isSliding ? 0.52 : 1;
       this.glbRunner.scale.y += (targetScaleY - this.glbRunner.scale.y) * Math.min(1, dt * 18);
-      this.glbRunner.rotation.x = this.isSliding ? 0.45 : this.isJumping ? -0.15 : 0;
+      this.glbRunner.rotation.x = this.jetpackTimer > 0 ? -0.35 : this.isSliding ? 0.45 : this.isJumping ? -0.15 : 0;
       return;
-    }
-
-    if (this.glbRunner) {
-      this.glbRunner.visible = false;
-      this.player.body.visible = true;
     }
 
     const targetScaleY = this.isSliding ? 0.52 : 1;
@@ -1263,30 +1284,31 @@ export class IndianRunnerGame {
   }
 
   private updateDying(dt: number): void {
-    if (this.glbRunner) {
-      this.glbRunner.visible = false;
-      this.player.body.visible = true;
-    }
     this.deathTimer -= dt;
     const elapsed = 2.15 - this.deathTimer;
     const px = this.playerX;
+    const targetBody = this.glbRunner ?? this.player.body;
 
-    this.player.body.scale.set(1, 1, 1);
+    targetBody.scale.set(1, 1, 1);
+    if (this.glbRunner) {
+      this.setRunnerAnim('Idle');
+      if (this.runnerMixer) this.runnerMixer.update(dt);
+    }
 
     if (this.deathKind === 'poop') {
-      this.player.body.rotation.y = Math.min(Math.PI, elapsed * 9);
-      this.player.body.rotation.x = 0;
+      targetBody.rotation.y = Math.min(Math.PI, elapsed * 9);
+      targetBody.rotation.x = -0.65;
       this.player.group.position.y = Math.max(-0.36, -elapsed * 1.2);
-      this.player.leftLeg.rotation.x = 1.3;
-      this.player.rightLeg.rotation.x = 1.3;
-      this.player.leftKnee.rotation.x = -1.4;
-      this.player.rightKnee.rotation.x = -1.4;
-      this.player.head.rotation.x = -0.85;
-      const shake = Math.sin(elapsed * 26) * 0.2;
-      this.player.leftArm.rotation.x = -2.6 + shake;
-      this.player.rightArm.rotation.x = -2.6 - shake;
-      this.player.leftArm.rotation.z = -0.4;
-      this.player.rightArm.rotation.z = 0.4;
+      if (!this.glbRunner) {
+        this.player.leftLeg.rotation.x = 1.3;
+        this.player.rightLeg.rotation.x = 1.3;
+        this.player.leftKnee.rotation.x = -1.4;
+        this.player.rightKnee.rotation.x = -1.4;
+        this.player.head.rotation.x = -0.85;
+        const shake = Math.sin(elapsed * 26) * 0.2;
+        this.player.leftArm.rotation.x = -2.6 + shake;
+        this.player.rightArm.rotation.x = -2.6 - shake;
+      }
 
       if (elapsed < 0.75) {
         const k = elapsed / 0.75;
@@ -1298,29 +1320,19 @@ export class IndianRunnerGame {
       this.camera.lookAt(px, 1.25, 0);
     } else if (this.deathKind === 'car' || this.deathKind === 'auto' || this.deathKind === 'bike') {
       this.player.group.position.y = Math.max(0, Math.sin(Math.min(1, elapsed / 1.5) * Math.PI) * 4.2);
-      this.player.body.rotation.x -= dt * 7.5;
-      this.player.body.rotation.z += dt * 4.5;
-      this.player.leftArm.rotation.x = -2.2;
-      this.player.rightArm.rotation.x = -2.2;
+      targetBody.rotation.x -= dt * 7.5;
+      targetBody.rotation.z += dt * 4.5;
       this.camera.position.set(px + 1.5, 3.2 + elapsed * 1.4, 5.5 + elapsed * 2.2);
       this.camera.lookAt(px, this.player.group.position.y + 0.8, 0);
     } else if (this.deathKind === 'pothole') {
-      this.player.body.rotation.y = Math.min(Math.PI, elapsed * 8);
+      targetBody.rotation.y = Math.min(Math.PI, elapsed * 8);
       this.player.group.position.y = Math.max(-1.25, -elapsed * 1.4);
-      this.player.leftArm.rotation.x = -2.8 + Math.sin(elapsed * 18) * 0.3;
-      this.player.rightArm.rotation.x = -2.8 - Math.sin(elapsed * 18) * 0.3;
       this.camera.position.set(px, 2.2 + elapsed * 1.5, 3.2 + elapsed * 2.5);
       this.camera.lookAt(px, 0.5, 0);
     } else {
-      this.player.body.rotation.y = Math.min(Math.PI, elapsed * 8);
-      this.player.group.position.y = Math.max(-0.42, -elapsed * 1.1);
-      this.player.leftLeg.rotation.x = -1.45;
-      this.player.rightLeg.rotation.x = -1.45;
-      this.player.head.rotation.x = 0.4 + Math.sin(elapsed * 8) * 0.12;
-      this.player.leftArm.rotation.x = -2.1;
-      this.player.rightArm.rotation.x = -2.1;
-      this.player.leftElbow.rotation.x = -1.4;
-      this.player.rightElbow.rotation.x = -1.4;
+      targetBody.rotation.y = Math.min(Math.PI, elapsed * 8);
+      targetBody.rotation.x = -1.25;
+      this.player.group.position.y = Math.max(-0.2, -elapsed * 0.5);
 
       if (elapsed < 0.75) {
         const k = elapsed / 0.75;

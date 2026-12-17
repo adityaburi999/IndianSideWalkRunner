@@ -846,6 +846,57 @@ const SHOP_SIGNS = [
   ['XEROX & PRINT', '#4a148c', '#fff59d'],
 ];
 
+function getBuildingMat(idx: number): THREE.MeshStandardMaterial {
+  const palettes = [
+    ['#e67e22', '#d35400', '#fff3e0'],
+    ['#00897b', '#00695c', '#e0f2f1'],
+    ['#c0392b', '#922b21', '#fdebd0'],
+    ['#5e35b1', '#4527a0', '#ede7f6'],
+  ];
+  const [wall, trim, lit] = palettes[idx % palettes.length];
+  return sharedMat(`bldg_${idx % palettes.length}`, () => {
+    const tex = makeCanvasTex(256, 256, (ctx, w, h) => {
+      ctx.fillStyle = wall;
+      ctx.fillRect(0, 0, w, h);
+      // Horizontal floor trim bands
+      ctx.fillStyle = trim;
+      for (let y = 0; y < h; y += 64) {
+        ctx.fillRect(0, y, w, 8);
+      }
+      // Ground floor shop shutters
+      ctx.fillStyle = '#37474f';
+      ctx.fillRect(16, h - 56, 96, 54);
+      ctx.fillRect(144, h - 56, 96, 54);
+      ctx.strokeStyle = '#546e7a';
+      ctx.lineWidth = 2;
+      for (let sy = h - 50; sy < h; sy += 7) {
+        ctx.beginPath();
+        ctx.moveTo(16, sy);
+        ctx.lineTo(112, sy);
+        ctx.moveTo(144, sy);
+        ctx.lineTo(240, sy);
+        ctx.stroke();
+      }
+      // Upper floor windows (lit & dark)
+      for (let row = 0; row < 3; row++) {
+        for (let col = 0; col < 4; col++) {
+          const wx = 18 + col * 60;
+          const wy = 16 + row * 64;
+          ctx.fillStyle = trim;
+          ctx.fillRect(wx - 3, wy - 3, 42, 42);
+          ctx.fillStyle = (row + col) % 2 === 0 ? lit : '#1a237e';
+          ctx.fillRect(wx, wy, 36, 36);
+          // Window pane cross
+          ctx.fillStyle = trim;
+          ctx.fillRect(wx + 16, wy, 4, 36);
+          ctx.fillRect(wx, wy + 16, 36, 4);
+        }
+      }
+    });
+    return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.8 });
+  }) as THREE.MeshStandardMaterial;
+}
+
 export function createStreetSegment(length = 26): THREE.Group {
   const seg = new THREE.Group();
 
@@ -865,14 +916,28 @@ export function createStreetSegment(length = 26): THREE.Group {
   road.position.set(9.6, -0.35, 0);
   seg.add(road);
 
-  const wallColors = [0xffcc80, 0x80cbc4, 0xf48fb1, 0xffe082];
   for (let i = 0; i < 2; i++) {
     const z = -length * 0.25 + i * (length * 0.5);
-    const color = wallColors[Math.floor(Math.random() * wallColors.length)];
-    const h = 6 + (i % 2) * 3;
-    const building = new THREE.Mesh(new THREE.BoxGeometry(4.6, h, 10.5), stdMat(color, 0.85));
-    building.position.set(-6.9, h / 2 - 0.2, z);
+    const h = 7.5 + (i % 2) * 3.5;
+    const bIdx = Math.floor(Math.random() * 4);
+    const building = new THREE.Mesh(new THREE.BoxGeometry(4.8, h, 10.8), getBuildingMat(bIdx));
+    building.position.set(-7.0, h / 2 - 0.2, z);
     seg.add(building);
+
+    // Rooftop parapet trim + Indian overhead water tank
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(5.1, 0.45, 11.1), stdMat(0x263238, 0.7));
+    roof.position.set(-7.0, h - 0.1, z);
+    seg.add(roof);
+
+    const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 1.1, 8), stdMat(0x0288d1, 0.5));
+    tank.position.set(-6.5, h + 0.65, z - 2);
+    seg.add(tank);
+
+    // Shop awning
+    const awning = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.14, 7.6), stdMat(0xd32f2f, 0.6));
+    awning.position.set(-4.3, 2.55, z);
+    awning.rotation.z = -0.24;
+    seg.add(awning);
 
     const [title, bg, fg] = SHOP_SIGNS[Math.floor(Math.random() * SHOP_SIGNS.length)];
     const signMat = sharedMat(`sign_${title}`, () =>

@@ -20,7 +20,33 @@ export const glbModels: LoadedModels = {
 
 const loader = new GLTFLoader();
 
-function normalizeModel(root: THREE.Group, targetHeight: number, rotY = 0): THREE.Group {
+function fixMaterials(root: THREE.Group, tintHex?: number): void {
+  root.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) {
+      const mesh = obj as THREE.Mesh;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      mats.forEach((m) => {
+        if (m instanceof THREE.MeshStandardMaterial) {
+          m.metalness = 0.08;
+          m.roughness = 0.65;
+          if (m.map) {
+            m.map.colorSpace = THREE.SRGBColorSpace;
+            m.map.needsUpdate = true;
+          }
+          if (tintHex !== undefined) {
+            m.color.setHex(tintHex);
+          } else if (m.map) {
+            m.color.setHex(0xffffff);
+          }
+          m.needsUpdate = true;
+        }
+      });
+    }
+  });
+}
+
+function normalizeModel(root: THREE.Group, targetHeight: number, rotY = 0, tintHex?: number): THREE.Group {
+  fixMaterials(root, tintHex);
   root.rotation.y = rotY;
   root.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(root);
@@ -43,11 +69,11 @@ function normalizeModel(root: THREE.Group, targetHeight: number, rotY = 0): THRE
 }
 
 export function preloadModels(onRunnerReady?: () => void): void {
-  // 1. Rigged Human Runner (Michelle.glb)
+  // 1. Rigged Human Runner (Soldier.glb: Idle, Walk, Run)
   loader.load(
     './models/runner.glb',
     (gltf) => {
-      const normalized = normalizeModel(gltf.scene, 1.9, Math.PI);
+      const normalized = normalizeModel(gltf.scene, 1.9, 0);
       glbModels.runnerScene = normalized;
       glbModels.runnerClips = gltf.animations || [];
       if (onRunnerReady) onRunnerReady();
@@ -56,7 +82,7 @@ export function preloadModels(onRunnerReady?: () => void): void {
     () => {}
   );
 
-  // 2. Stylized Kenney Cars
+  // 2. Stylized Kenney Cars (with full color texture!)
   loader.load(
     './models/car-red.glb',
     (gltf) => {
