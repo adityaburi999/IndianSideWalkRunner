@@ -3,12 +3,14 @@ import {
   createAutoRickshaw,
   createChaiCart,
   createChaiPowerup,
+  createCitySkyline,
   createCoin,
   createCow,
   createCrashingCar,
   createOverheadBarrier,
   createPlayer,
   createPothole,
+  createSkyDome,
   createStreetSegment,
   PlayerRig,
 } from './assets3d';
@@ -124,6 +126,7 @@ export class IndianRunnerGame {
 
   private player: PlayerRig;
   private segments: THREE.Group[] = [];
+  private bgTraffic: { mesh: THREE.Group; speed: number }[] = [];
   private obstacles: ObstacleEntity[] = [];
   private collectibles: CollectibleEntity[] = [];
   private particles: Particle[] = [];
@@ -166,14 +169,14 @@ export class IndianRunnerGame {
 
     // Scene setup (warm golden-hour Indian evening sky)
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x281845);
-    this.scene.fog = new THREE.FogExp2(0x281845, 0.0125);
+    this.scene.background = new THREE.Color(0x3b185f);
+    this.scene.fog = new THREE.FogExp2(0x3b185f, 0.0095);
 
     this.camera = new THREE.PerspectiveCamera(
       62,
       window.innerWidth / window.innerHeight,
       0.1,
-      160
+      180
     );
     this.camera.position.set(0, 4.4, 7.2);
     this.camera.lookAt(0, 1.5, -8);
@@ -187,6 +190,8 @@ export class IndianRunnerGame {
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.15;
 
     this.setupLights();
     this.setupEnvironment();
@@ -204,10 +209,10 @@ export class IndianRunnerGame {
   }
 
   private setupLights(): void {
-    const hemi = new THREE.HemisphereLight(0xffd180, 0x311b92, 0.85);
+    const hemi = new THREE.HemisphereLight(0xffd180, 0x311b92, 0.95);
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(0xffb74d, 1.35);
+    const sun = new THREE.DirectionalLight(0xffb74d, 1.5);
     sun.position.set(12, 22, 10);
     sun.castShadow = true;
     sun.shadow.mapSize.set(1024, 1024);
@@ -218,14 +223,32 @@ export class IndianRunnerGame {
     sun.shadow.camera.top = 20;
     sun.shadow.camera.bottom = -20;
     this.scene.add(sun);
+
+    // Subtle cool rim light from behind-left for character/vehicle pop
+    const rim = new THREE.DirectionalLight(0x7c4dff, 0.65);
+    rim.position.set(-10, 8, -14);
+    this.scene.add(rim);
   }
 
   private setupEnvironment(): void {
+    this.scene.add(createSkyDome());
+    this.scene.add(createCitySkyline());
+
     for (let i = 0; i < NUM_SEGS; i++) {
       const seg = createStreetSegment(SEG_LEN);
       seg.position.z = -i * SEG_LEN + 10;
       this.segments.push(seg);
       this.scene.add(seg);
+    }
+
+    // Live background traffic on the adjacent road
+    for (let i = 0; i < 3; i++) {
+      const isAuto = i === 1;
+      const mesh = isAuto ? createAutoRickshaw() : createCrashingCar(i === 2);
+      const laneX = i % 2 === 0 ? 7.2 : 11.4;
+      mesh.position.set(laneX, -0.35, -25 - i * 42);
+      this.scene.add(mesh);
+      this.bgTraffic.push({ mesh, speed: isAuto ? 14 : 22 });
     }
   }
 
@@ -595,6 +618,14 @@ export class IndianRunnerGame {
       }
     }
 
+    // Live background traffic on road
+    for (const t of this.bgTraffic) {
+      t.mesh.position.z += (dz + t.speed * dt);
+      if (t.mesh.position.z > 18) {
+        t.mesh.position.z = -120 - Math.random() * 40;
+      }
+    }
+
     // Player lateral movement + banking tilt
     const targetX = LANE_X[this.lane];
     const dx = targetX - this.playerX;
@@ -617,6 +648,13 @@ export class IndianRunnerGame {
       }
     }
     this.player.group.position.y = this.playerY;
+    this.player.shadow.position.y = -this.playerY + 0.03;
+    const shadowScale = Math.max(0.35, 1 - this.playerY * 0.2);
+    this.player.shadow.scale.set(shadowScale, shadowScale, 1);
+
+    if (!this.isJumping && Math.random() < 0.25) {
+      this.emitBurst(this.playerX + (Math.random() - 0.5) * 0.3, 0.08, 0.2, 0xbcaaa4, 1);
+    }
 
     if (this.jumpBufferTimer > 0) this.jumpBufferTimer -= dt;
 
