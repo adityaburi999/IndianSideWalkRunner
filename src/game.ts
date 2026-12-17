@@ -6,19 +6,26 @@ import {
   createCitySkyline,
   createCoin,
   createCow,
+  createCowPoop,
   createCrashingCar,
   createOverheadBarrier,
+  createPedestrian,
   createPlayer,
   createPothole,
+  createRallyStage,
+  createScooterBiker,
   createSkyDome,
   createStreetSegment,
+  createZebraCrosswalk,
+  PedestrianRig,
   PlayerRig,
+  RallyStageRig,
 } from './assets3d';
 import { sound } from './audio';
 
 export type GameState = 'START' | 'PLAYING' | 'PAUSED' | 'GAMEOVER';
 
-type ObstacleKind = 'cow' | 'car' | 'pothole' | 'auto' | 'cart' | 'barrier';
+type ObstacleKind = 'cow' | 'car' | 'pothole' | 'auto' | 'cart' | 'barrier' | 'poop' | 'bike';
 
 interface ObstacleEntity {
   kind: ObstacleKind;
@@ -36,10 +43,15 @@ interface ObstacleEntity {
   rotSpeed?: number;
   // Special behaviors
   tail?: THREE.Mesh;
+  flies?: THREE.Group;
   startX?: number;
   targetX?: number;
   swerveTriggered?: boolean;
+  crashed?: boolean;
+  crashBounceY?: number;
+  crashVelY?: number;
   cowWalkDir?: number;
+  bikeSpeed?: number;
 }
 
 interface CollectibleEntity {
@@ -94,6 +106,16 @@ const TROLL_REASONS: Record<ObstacleKind, string[]> = {
     'Headbutted a metal barricade at 40 km/h.',
     'Swipe DOWN to duck, my friend!',
   ],
+  poop: [
+    'GOBAR ALERT! You stepped right into fresh Gau Mata blessing!',
+    'Squish!! Better wash those sneakers with Ganga jal.',
+    'That was NOT a chocolate brownie on the footpath!',
+  ],
+  bike: [
+    'Crosswalk pe Activa! Look out for speeding footpath bikers!',
+    'Uncle on scooter said: "Helmet hai, brake nahi!"',
+    'Zebra crossing is now a MotoGP track!',
+  ],
 };
 
 export interface GameCallbacks {
@@ -127,6 +149,9 @@ export class IndianRunnerGame {
   private player: PlayerRig;
   private segments: THREE.Group[] = [];
   private bgTraffic: { mesh: THREE.Group; speed: number }[] = [];
+  private pedestrians: { rig: PedestrianRig; z: number; walkSpeed: number; phase: number }[] = [];
+  private rallyStages: { rig: RallyStageRig; z: number }[] = [];
+  private crosswalks: THREE.Group[] = [];
   private obstacles: ObstacleEntity[] = [];
   private collectibles: CollectibleEntity[] = [];
   private particles: Particle[] = [];
@@ -331,9 +356,15 @@ export class IndianRunnerGame {
     this.obstacles.forEach((o) => this.scene.remove(o.mesh));
     this.collectibles.forEach((c) => this.scene.remove(c.mesh));
     this.particles.forEach((p) => this.scene.remove(p.mesh));
+    this.pedestrians.forEach((p) => this.scene.remove(p.rig.mesh));
+    this.rallyStages.forEach((r) => this.scene.remove(r.rig.mesh));
+    this.crosswalks.forEach((c) => this.scene.remove(c));
     this.obstacles = [];
     this.collectibles = [];
     this.particles = [];
+    this.pedestrians = [];
+    this.rallyStages = [];
+    this.crosswalks = [];
 
     this.lane = 1;
     this.playerX = 0;
@@ -402,24 +433,62 @@ export class IndianRunnerGame {
     const roll = Math.random();
     const lane = Math.floor(Math.random() * 3);
 
-    // Choose obstacle type with higher weight on Cows & Crashing Cars!
-    if (roll < 0.26) {
-      // Sacred Cow (sometimes walks sideways!)
+    // Spawn sidewalk pedestrians on outer edges
+    if (Math.random() < 0.75) {
+      const rig = createPedestrian();
+      const sideX = Math.random() < 0.5 ? -3.65 : 3.65;
+      rig.mesh.position.set(sideX, 0, z - 4);
+      if (Math.random() < 0.5) rig.mesh.rotation.y = Math.PI;
+      this.scene.add(rig.mesh);
+      this.pedestrians.push({
+        rig,
+        z: z - 4,
+        walkSpeed: (Math.random() < 0.5 ? 1 : -1) * (1.8 + Math.random() * 1.4),
+        phase: Math.random() * Math.PI * 2,
+      });
+    }
+
+    // Spawn Election Rally Stage with dancing politicians periodically!
+    if (Math.random() < 0.22) {
+      const rig = createRallyStage();
+      rig.mesh.position.set(-5.3, 0, z - 2);
+      this.scene.add(rig.mesh);
+      this.rallyStages.push({ rig, z: z - 2 });
+    }
+
+    // Choose obstacle type with Cows, Cow Poop, Crashing Cars & Crosswalk Bikes!
+    if (roll < 0.20) {
+      // Sacred Cow + occasional Cow Poop behind/beside it!
       this.addObstacle('cow', lane, z);
+      if (Math.random() < 0.6) {
+        this.addObstacle('poop', (lane + 1) % 3, z - 3);
+      }
       this.spawnCoinArc(lane, z, true);
-    } else if (roll < 0.46 && this.distance > 40) {
-      // Crashing Car swerving from the road onto sidewalk!
+    } else if (roll < 0.32) {
+      // Cow Poop on sidewalk/road
+      this.addObstacle('poop', lane, z);
+      this.spawnCoinArc(lane, z, true);
+    } else if (roll < 0.48 && this.distance > 35) {
+      // Realistic Crashing Car from the road onto sidewalk!
       this.addObstacle('car', lane, z);
       this.spawnCoinArc(lane, z, true);
-    } else if (roll < 0.62) {
+    } else if (roll < 0.60 && this.distance > 25) {
+      // Scooter/Bike crossing on Zebra Crosswalk!
+      const cw = createZebraCrosswalk();
+      cw.position.set(0, 0, z);
+      this.scene.add(cw);
+      this.crosswalks.push(cw);
+      this.addObstacle('bike', lane, z);
+      this.spawnCoinLine((lane + 1) % 3, z);
+    } else if (roll < 0.72) {
       // Pothole (jump over)
       this.addObstacle('pothole', lane, z);
       this.spawnCoinLine((lane + 1) % 3, z);
-    } else if (roll < 0.76) {
+    } else if (roll < 0.83) {
       // Overhead Barrier (slide under)
       this.addObstacle('barrier', lane, z);
       this.spawnCoinLine(lane, z);
-    } else if (roll < 0.90) {
+    } else if (roll < 0.93) {
       // Auto-Rickshaw + maybe a cow in another lane!
       this.addObstacle('auto', lane, z);
       if (this.distance > 120 && Math.random() < 0.55) {
@@ -431,7 +500,7 @@ export class IndianRunnerGame {
     } else {
       // Chai Cart
       this.addObstacle('cart', lane, z);
-      if (Math.random() < 0.35) {
+      if (Math.random() < 0.4) {
         const freeLane = (lane + 1) % 3;
         this.addPowerup(freeLane, z);
       }
@@ -445,8 +514,10 @@ export class IndianRunnerGame {
     let minY = 0;
     let maxY = 1.2;
     let tail: THREE.Mesh | undefined;
+    let flies: THREE.Group | undefined;
     let startX = LANE_X[lane];
     let targetX = LANE_X[lane];
+    let bikeSpeed = 0;
 
     switch (kind) {
       case 'cow': {
@@ -458,12 +529,32 @@ export class IndianRunnerGame {
         maxY = 1.25;
         break;
       }
+      case 'poop': {
+        const p = createCowPoop();
+        mesh = p.mesh;
+        flies = p.flies;
+        width = 0.9;
+        depth = 0.9;
+        maxY = 0.65;
+        break;
+      }
+      case 'bike': {
+        mesh = createScooterBiker();
+        const fromRight = Math.random() < 0.5;
+        startX = fromRight ? 7.5 : -6.5;
+        bikeSpeed = fromRight ? -5.5 : 5.5;
+        mesh.rotation.y = fromRight ? Math.PI / 2 : -Math.PI / 2;
+        width = 1.2;
+        depth = 0.85;
+        maxY = 1.4;
+        break;
+      }
       case 'car': {
         mesh = createCrashingCar(Math.random() < 0.45);
-        // Starts on the adjacent road on the right, swerves onto target lane!
-        startX = 9.5;
+        // Starts on the adjacent road on the right, crashes onto target lane!
+        startX = 10.5;
         targetX = LANE_X[lane];
-        mesh.rotation.y = 0.25;
+        mesh.rotation.y = 0.35;
         width = 1.65;
         depth = 2.8;
         maxY = 1.25; // Jumpable over the hood!
@@ -515,10 +606,15 @@ export class IndianRunnerGame {
       passed: false,
       smashed: false,
       tail,
+      flies,
       startX,
       targetX,
       swerveTriggered: false,
+      crashed: false,
+      crashBounceY: 0,
+      crashVelY: 0,
       cowWalkDir: kind === 'cow' && this.distance > 160 && Math.random() < 0.35 ? (lane === 0 ? 1 : -1) : 0,
+      bikeSpeed,
     });
   }
 
@@ -626,6 +722,52 @@ export class IndianRunnerGame {
       }
     }
 
+    // Sidewalk pedestrians walking
+    for (let i = this.pedestrians.length - 1; i >= 0; i--) {
+      const p = this.pedestrians[i];
+      p.z += dz + p.walkSpeed * dt;
+      p.rig.mesh.position.z = p.z;
+      p.phase += dt * 9;
+      const swing = Math.sin(p.phase) * 0.5;
+      p.rig.leftLeg.rotation.x = swing;
+      p.rig.rightLeg.rotation.x = -swing;
+      p.rig.leftArm.rotation.x = -swing * 0.8;
+      p.rig.rightArm.rotation.x = swing * 0.8;
+      if (p.z > 14) {
+        this.scene.remove(p.rig.mesh);
+        this.pedestrians.splice(i, 1);
+      }
+    }
+
+    // Election rally stages with dancing politicians!
+    for (let i = this.rallyStages.length - 1; i >= 0; i--) {
+      const r = this.rallyStages[i];
+      r.z += dz;
+      r.rig.mesh.position.z = r.z;
+      const t = performance.now() * 0.008;
+      r.rig.dancers.forEach((d, idx) => {
+        const bounce = Math.abs(Math.sin(t + idx * 1.1)) * 0.22;
+        d.group.position.y = 0.7 + bounce;
+        d.group.rotation.z = Math.sin(t * 0.7 + idx) * 0.12;
+        d.leftArm.rotation.z = -0.6 - Math.sin(t * 1.4 + idx) * 0.8;
+        d.rightArm.rotation.z = 0.6 + Math.cos(t * 1.4 + idx) * 0.8;
+      });
+      if (r.z > 18) {
+        this.scene.remove(r.rig.mesh);
+        this.rallyStages.splice(i, 1);
+      }
+    }
+
+    // Zebra crosswalks scrolling
+    for (let i = this.crosswalks.length - 1; i >= 0; i--) {
+      const cw = this.crosswalks[i];
+      cw.position.z += dz;
+      if (cw.position.z > 14) {
+        this.scene.remove(cw);
+        this.crosswalks.splice(i, 1);
+      }
+    }
+
     // Player lateral movement + banking tilt
     const targetX = LANE_X[this.lane];
     const dx = targetX - this.playerX;
@@ -699,9 +841,20 @@ export class IndianRunnerGame {
         }
       }
 
-      // Crashing car swerve from road onto sidewalk!
+      // Cow Poop buzzing flies
+      if (o.kind === 'poop' && o.flies) {
+        o.flies.rotation.y += dt * 7;
+        o.flies.position.y = Math.sin(this.runCycle) * 0.06;
+      }
+
+      // Scooter/Bike crossing on Zebra Crosswalk!
+      if (o.kind === 'bike' && o.z > -35) {
+        o.mesh.position.x += (o.bikeSpeed ?? 0) * dt;
+      }
+
+      // Realistic Crashing Car from road onto sidewalk!
       if (o.kind === 'car') {
-        if (!o.swerveTriggered && o.z > -38) {
+        if (!o.swerveTriggered && o.z > -42) {
           o.swerveTriggered = true;
           sound.playHorn();
           this.warningTimer = 1.3;
@@ -710,10 +863,36 @@ export class IndianRunnerGame {
         if (o.swerveTriggered && o.targetX !== undefined) {
           const curX = o.mesh.position.x;
           const diff = o.targetX - curX;
-          o.mesh.position.x += diff * Math.min(1, dt * 4.5);
-          o.mesh.rotation.y = Math.max(0, diff * 0.08);
-          if (Math.abs(diff) > 0.5 && Math.random() < 0.45) {
-            this.emitBurst(curX, 0.2, o.z, 0xffab00, 1);
+          o.mesh.position.x += diff * Math.min(1, dt * 5.2);
+
+          // Trigger violent curb-impact crash when hitting the sidewalk!
+          if (!o.crashed && curX <= 4.35) {
+            o.crashed = true;
+            o.crashVelY = 6.2;
+            o.crashBounceY = 0;
+            this.shakeTimer = 0.22;
+            sound.playCrash();
+            // Fireball + smoke + sparks burst!
+            this.emitBurst(curX, 0.8, o.z, 0xff3d00, 12);
+            this.emitBurst(curX, 1.1, o.z, 0xffd54f, 8);
+            this.emitBurst(curX, 1.3, o.z, 0x212121, 8);
+          }
+
+          if (o.crashed) {
+            // Bounce & tilt violently onto sidewalk
+            o.crashVelY = (o.crashVelY ?? 0) - 24 * dt;
+            o.crashBounceY = Math.max(0, (o.crashBounceY ?? 0) + o.crashVelY * dt);
+            if (o.crashBounceY === 0 && (o.crashVelY ?? 0) < -2) {
+              o.crashVelY = Math.abs(o.crashVelY ?? 0) * 0.35;
+            }
+            o.mesh.position.y = o.crashBounceY;
+            o.mesh.rotation.z = Math.sin(o.z * 0.6) * 0.26 + (Math.abs(diff) > 0.4 ? 0.25 : 0.08);
+            o.mesh.rotation.y = Math.min(0.65, Math.abs(diff) * 0.16);
+            if (Math.random() < 0.6) {
+              this.emitBurst(curX, 0.5, o.z, Math.random() < 0.5 ? 0xff5722 : 0x333333, 1);
+            }
+          } else {
+            o.mesh.rotation.y = Math.max(0, diff * 0.08);
           }
         }
       }
@@ -759,7 +938,7 @@ export class IndianRunnerGame {
       }
     }
 
-    // Update collectibles
+    // Update collectibles (Swept Z + generous jump-arc overlap + magnetic pull)
     for (let i = this.collectibles.length - 1; i >= 0; i--) {
       const c = this.collectibles[i];
       c.z += dz;
@@ -767,25 +946,33 @@ export class IndianRunnerGame {
       c.mesh.rotation.z += dt * 4;
       if (c.kind === 'chai') c.mesh.rotation.y += dt * 3;
 
-      if (!c.collected && Math.abs(c.z) < 0.95 && Math.abs(c.mesh.position.x - this.playerX) < 0.95) {
-        if (Math.abs(c.y - (this.playerY + 0.9)) < 1.25) {
-          c.collected = true;
-          this.scene.remove(c.mesh);
-          if (c.kind === 'coin') {
-            this.coins += 1;
-            this.bonusScore += 15 * mult;
-            sound.playCoin();
-            this.emitBurst(this.playerX, c.y, 0, 0xffd54f, 4);
-          } else {
-            this.chaiTimer = 5.5;
-            this.bonusScore += 100;
-            sound.playChai();
-            this.cb.onToast('☕ CHAI RUSH! 2X & SMASH!');
-            this.emitBurst(this.playerX, 1, 0, 0xff9800, 10);
-          }
-          this.collectibles.splice(i, 1);
-          continue;
+      const xDist = Math.abs(c.mesh.position.x - this.playerX);
+      // Slight magnetic pull when close so jump-arc coins never miss mid-air!
+      if (!c.collected && c.z > -3.5 && c.z < 1.5 && xDist < 1.55) {
+        c.mesh.position.x += (this.playerX - c.mesh.position.x) * Math.min(1, dt * 12);
+      }
+
+      const zHit = c.z >= -1.35 && c.z <= 1.35 + dz;
+      const xHit = Math.abs(c.mesh.position.x - this.playerX) < 1.25;
+      const yHit = c.y >= this.playerY - 0.5 && c.y <= this.playerY + 2.55;
+
+      if (!c.collected && zHit && xHit && yHit) {
+        c.collected = true;
+        this.scene.remove(c.mesh);
+        if (c.kind === 'coin') {
+          this.coins += 1;
+          this.bonusScore += 15 * mult;
+          sound.playCoin();
+          this.emitBurst(this.playerX, c.y, 0, 0xffd54f, 4);
+        } else {
+          this.chaiTimer = 5.5;
+          this.bonusScore += 100;
+          sound.playChai();
+          this.cb.onToast('☕ CHAI RUSH! 2X & SMASH!');
+          this.emitBurst(this.playerX, 1, 0, 0xff9800, 10);
         }
+        this.collectibles.splice(i, 1);
+        continue;
       }
 
       if (c.z > 12) {
@@ -863,6 +1050,7 @@ export class IndianRunnerGame {
     this.state = 'GAMEOVER';
     sound.stopBeat();
     if (kind === 'cow') sound.playMoo();
+    if (kind === 'poop') sound.playSplat();
     sound.playCrash();
     this.cb.onCarWarning(false);
 

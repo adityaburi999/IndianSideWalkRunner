@@ -980,3 +980,294 @@ export function createStreetSegment(length = 24): THREE.Group {
 
   return seg;
 }
+
+
+// ==========================================
+// 10. COW POOP (Gobar Hazard + Buzzing Flies)
+// ==========================================
+export function createCowPoop(): { mesh: THREE.Group; flies: THREE.Group } {
+  const g = new THREE.Group();
+  const poopMat = new THREE.MeshStandardMaterial({
+    color: 0x4e342e,
+    roughness: 0.35,
+    metalness: 0.05,
+  });
+
+  // Coiled 3D spiral mound
+  [
+    [0.42, 0.14, 0.08],
+    [0.29, 0.12, 0.22],
+    [0.16, 0.1, 0.34],
+  ].forEach(([r, tube, y]) => {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(r, tube, 8, 14), poopMat);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = y;
+    ring.castShadow = true;
+    g.add(ring);
+  });
+
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.22, 8), poopMat);
+  tip.position.y = 0.45;
+  g.add(tip);
+
+  // Buzzing flies
+  const flies = new THREE.Group();
+  const flyMat = new THREE.MeshBasicMaterial({ color: 0x111111 });
+  for (let i = 0; i < 3; i++) {
+    const fly = new THREE.Mesh(new THREE.SphereGeometry(0.04, 6, 6), flyMat);
+    const ang = (i / 3) * Math.PI * 2;
+    fly.position.set(Math.cos(ang) * 0.42, 0.65 + i * 0.08, Math.sin(ang) * 0.42);
+    flies.add(fly);
+  }
+  g.add(flies);
+
+  return { mesh: g, flies };
+}
+
+// ==========================================
+// 11. SCOOTER / BIKE ON CROSSWALK
+// ==========================================
+export function createScooterBiker(): THREE.Group {
+  const g = new THREE.Group();
+  const bikeMat = new THREE.MeshStandardMaterial({ color: 0x0288d1, metalness: 0.45, roughness: 0.3 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.7 });
+  const riderMat = new THREE.MeshStandardMaterial({ color: 0x455a64, roughness: 0.6 });
+  const helmetMat = new THREE.MeshStandardMaterial({ color: 0xfdd835, metalness: 0.3, roughness: 0.3 });
+
+  // Scooter body
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.35, 1.45), bikeMat);
+  deck.position.y = 0.42;
+  deck.castShadow = true;
+  g.add(deck);
+
+  const frontShield = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.75, 0.24), bikeMat);
+  frontShield.position.set(0, 0.75, -0.55);
+  frontShield.rotation.x = -0.2;
+  g.add(frontShield);
+
+  // Handlebar + glowing headlight
+  const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.65, 8), darkMat);
+  bar.rotation.z = Math.PI / 2;
+  bar.position.set(0, 1.15, -0.48);
+  g.add(bar);
+
+  const hl = new THREE.Mesh(
+    new THREE.SphereGeometry(0.11, 8, 8),
+    new THREE.MeshBasicMaterial({ color: 0xfff9c4 })
+  );
+  hl.position.set(0, 0.96, -0.68);
+  g.add(hl);
+
+  // Wheels
+  [-0.55, 0.55].forEach((z) => {
+    const w = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.14, 12), darkMat);
+    w.rotation.z = Math.PI / 2;
+    w.position.set(0, 0.24, z);
+    g.add(w);
+  });
+
+  // Rider
+  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.2, 0.42, 4, 8), riderMat);
+  torso.position.set(0, 1.05, 0.08);
+  torso.rotation.x = 0.22;
+  torso.castShadow = true;
+  g.add(torso);
+
+  const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.21, 10, 10), helmetMat);
+  helmet.position.set(0, 1.52, -0.02);
+  g.add(helmet);
+
+  return g;
+}
+
+// ==========================================
+// 12. SIDEWALK PEDESTRIANS (NPC Humans)
+// ==========================================
+export interface PedestrianRig {
+  mesh: THREE.Group;
+  leftLeg: THREE.Mesh;
+  rightLeg: THREE.Mesh;
+  leftArm: THREE.Mesh;
+  rightArm: THREE.Mesh;
+}
+
+const NPC_COLORS = [0x00897b, 0xd81b60, 0x3949ab, 0xfb8c00, 0x8e24aa, 0x43a047];
+
+export function createPedestrian(): PedestrianRig {
+  const g = new THREE.Group();
+  const shirtColor = NPC_COLORS[Math.floor(Math.random() * NPC_COLORS.length)];
+  const shirtMat = new THREE.MeshStandardMaterial({ color: shirtColor, roughness: 0.6 });
+  const pantsMat = new THREE.MeshStandardMaterial({ color: 0x263238, roughness: 0.7 });
+  const skinMat = new THREE.MeshStandardMaterial({ color: 0xc68642, roughness: 0.6 });
+  const hairMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.8 });
+
+  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 0.42, 4, 8), shirtMat);
+  torso.position.y = 1.1;
+  torso.castShadow = true;
+  g.add(torso);
+
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 10), skinMat);
+  head.position.y = 1.62;
+  g.add(head);
+
+  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.21, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), hairMat);
+  hair.position.y = 1.65;
+  g.add(hair);
+
+  const leftLeg = new THREE.Mesh(new THREE.CapsuleGeometry(0.09, 0.44, 4, 6), pantsMat);
+  leftLeg.position.set(-0.12, 0.42, 0);
+  g.add(leftLeg);
+
+  const rightLeg = new THREE.Mesh(new THREE.CapsuleGeometry(0.09, 0.44, 4, 6), pantsMat);
+  rightLeg.position.set(0.12, 0.42, 0);
+  g.add(rightLeg);
+
+  const leftArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.36, 4, 6), shirtMat);
+  leftArm.position.set(-0.3, 1.05, 0);
+  g.add(leftArm);
+
+  const rightArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.36, 4, 6), shirtMat);
+  rightArm.position.set(0.3, 1.05, 0);
+  g.add(rightArm);
+
+  return { mesh: g, leftLeg, rightLeg, leftArm, rightArm };
+}
+
+// ==========================================
+// 13. ELECTION RALLY STAGE + DANCING POLITICIANS
+// ==========================================
+export interface DancingPolitician {
+  group: THREE.Group;
+  leftArm: THREE.Mesh;
+  rightArm: THREE.Mesh;
+}
+
+export interface RallyStageRig {
+  mesh: THREE.Group;
+  dancers: DancingPolitician[];
+}
+
+function createPolitician(
+  jacketColor: number,
+  hasBeard: boolean,
+  hasTopi: boolean
+): DancingPolitician {
+  const group = new THREE.Group();
+  const kurtaMat = new THREE.MeshStandardMaterial({ color: 0xfafafa, roughness: 0.6 });
+  const vestMat = new THREE.MeshStandardMaterial({ color: jacketColor, roughness: 0.5 });
+  const skinMat = new THREE.MeshStandardMaterial({ color: 0xd49b6a, roughness: 0.6 });
+  const whiteHairMat = new THREE.MeshStandardMaterial({ color: 0xeeeeee, roughness: 0.7 });
+
+  // Kurta + Pyjama
+  const legs = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.24, 0.75, 10), kurtaMat);
+  legs.position.y = 0.38;
+  group.add(legs);
+
+  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.24, 0.42, 4, 10), vestMat);
+  torso.position.y = 1.05;
+  torso.castShadow = true;
+  group.add(torso);
+
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 10), skinMat);
+  head.position.y = 1.58;
+  group.add(head);
+
+  if (hasBeard) {
+    const beard = new THREE.Mesh(new THREE.SphereGeometry(0.19, 8, 8), whiteHairMat);
+    beard.scale.set(0.95, 1.05, 0.8);
+    beard.position.set(0, 1.47, 0.08);
+    group.add(beard);
+    const hair = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.5), whiteHairMat);
+    hair.position.y = 1.63;
+    group.add(hair);
+  }
+
+  if (hasTopi) {
+    const topi = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.19, 0.16, 10), kurtaMat);
+    topi.position.y = 1.82;
+    group.add(topi);
+  }
+
+  // Glasses
+  const specs = new THREE.Mesh(
+    new THREE.BoxGeometry(0.3, 0.07, 0.06),
+    new THREE.MeshStandardMaterial({ color: 0x212121 })
+  );
+  specs.position.set(0, 1.6, 0.19);
+  group.add(specs);
+
+  const leftArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.08, 0.38, 4, 6), kurtaMat);
+  leftArm.position.set(-0.34, 1.25, 0);
+  group.add(leftArm);
+
+  const rightArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.08, 0.38, 4, 6), kurtaMat);
+  rightArm.position.set(0.34, 1.25, 0);
+  group.add(rightArm);
+
+  return { group, leftArm, rightArm };
+}
+
+export function createRallyStage(): RallyStageRig {
+  const stage = new THREE.Group();
+
+  // Raised wooden platform on the left roadside
+  const deck = new THREE.Mesh(
+    new THREE.BoxGeometry(4.2, 0.7, 6.2),
+    new THREE.MeshStandardMaterial({ color: 0x5d4037, roughness: 0.8 })
+  );
+  deck.position.y = 0.35;
+  deck.receiveShadow = true;
+  stage.add(deck);
+
+  // Tricolor-inspired stage backdrop
+  const back = new THREE.Mesh(
+    new THREE.BoxGeometry(0.25, 3.2, 6.0),
+    new THREE.MeshStandardMaterial({ color: 0xff6f00, roughness: 0.6 })
+  );
+  back.position.set(-1.95, 2.2, 0);
+  stage.add(back);
+
+  const banner = new THREE.Mesh(
+    new THREE.BoxGeometry(0.3, 1.1, 5.4),
+    new THREE.MeshStandardMaterial({
+      map: makeSignTex('CHUNAV RALLY!', '#1a237e', '#ffeb3b'),
+      emissive: 0x222222,
+    })
+  );
+  banner.position.set(-1.82, 2.9, 0);
+  banner.rotation.y = Math.PI / 2;
+  stage.add(banner);
+
+  // 3 Dancing Indian Politicians facing the sidewalk (+X)
+  const p1 = createPolitician(0xff6d00, true, false); // Saffron Nehru jacket + white beard
+  p1.group.position.set(0.2, 0.7, 0);
+  p1.group.rotation.y = Math.PI / 2;
+  stage.add(p1.group);
+
+  const p2 = createPolitician(0x1565c0, false, true); // Blue vest + Gandhi topi
+  p2.group.position.set(0.1, 0.7, -1.7);
+  p2.group.rotation.y = Math.PI / 2;
+  stage.add(p2.group);
+
+  const p3 = createPolitician(0x2e7d32, false, false); // Green vest
+  p3.group.position.set(0.1, 0.7, 1.7);
+  p3.group.rotation.y = Math.PI / 2;
+  stage.add(p3.group);
+
+  return { mesh: stage, dancers: [p1, p2, p3] };
+}
+
+// ==========================================
+// 14. ZEBRA CROSSWALK STRIPES
+// ==========================================
+export function createZebraCrosswalk(): THREE.Group {
+  const g = new THREE.Group();
+  const stripeMat = new THREE.MeshStandardMaterial({ color: 0xfafafa, roughness: 0.7 });
+  for (let x = -3.4; x <= 3.4; x += 1.35) {
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.03, 2.6), stripeMat);
+    stripe.position.set(x, 0.02, 0);
+    stripe.receiveShadow = true;
+    g.add(stripe);
+  }
+  return g;
+}

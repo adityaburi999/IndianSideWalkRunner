@@ -7,7 +7,9 @@ class SoundEngine {
   private ensureCtx(): AudioContext | null {
     if (!this.enabled) return null;
     if (!this.ctx) {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (AudioCtx) {
         this.ctx = new AudioCtx();
       }
@@ -69,8 +71,8 @@ class SoundEngine {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(987.77, now); // B5
-    osc.frequency.setValueAtTime(1318.51, now + 0.055); // E6
+    osc.frequency.setValueAtTime(987.77, now);
+    osc.frequency.setValueAtTime(1318.51, now + 0.055);
     gain.gain.setValueAtTime(0.14, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
     osc.connect(gain).connect(ctx.destination);
@@ -115,7 +117,6 @@ class SoundEngine {
     const ctx = this.ensureCtx();
     if (!ctx) return;
     const now = ctx.currentTime;
-    // Dual-tone Indian car/truck horn
     [0, 0.18].forEach((offset, idx) => {
       const dur = idx === 0 ? 0.12 : 0.28;
       [392, 493.88].forEach((freq) => {
@@ -151,12 +152,27 @@ class SoundEngine {
     osc.stop(now + 0.52);
   }
 
+  public playSplat(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(190, now);
+    osc.frequency.exponentialRampToValueAtTime(55, now + 0.22);
+    g.gain.setValueAtTime(0.22, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    osc.connect(g).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.25);
+  }
+
   public playCrash(): void {
     const ctx = this.ensureCtx();
     if (!ctx) return;
     const now = ctx.currentTime;
 
-    // Noise burst
     const bufferSize = ctx.sampleRate * 0.35;
     const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
     const data = buffer.getChannelData(0);
@@ -171,7 +187,6 @@ class SoundEngine {
     noise.connect(nGain).connect(ctx.destination);
     noise.start(now);
 
-    // Troll descending wah-wah
     [220, 185, 146.8].forEach((freq, idx) => {
       const osc = ctx.createOscillator();
       const g = ctx.createGain();
@@ -187,42 +202,94 @@ class SoundEngine {
     });
   }
 
+  // Vintage Funny Subway-Surfers-Style Chasing Music (32-step loop)
   public startBeat(): void {
     if (!this.enabled || this.beatTimer !== null) return;
     this.ensureCtx();
     this.beatStep = 0;
+
+    // Quirky retro comedy chase melody (C minor / Bhairav-ish playful bounce)
+    const melody: (number | null)[] = [
+      523.25, 0, 622.25, 587.33, 523.25, 0, 392.0, 466.16,
+      523.25, 587.33, 622.25, 698.46, 783.99, 0, 622.25, 0,
+      698.46, 0, 622.25, 587.33, 523.25, 0, 466.16, 392.0,
+      440.0, 493.88, 523.25, 0, 783.99, 622.25, 523.25, 0,
+    ];
+    // Bouncy oom-pah vintage bassline
+    const bass: number[] = [
+      130.81, 0, 196.0, 0, 130.81, 0, 196.0, 0,
+      155.56, 0, 233.08, 0, 155.56, 0, 196.0, 0,
+      174.61, 0, 261.63, 0, 155.56, 0, 233.08, 0,
+      146.83, 0, 196.0, 0, 130.81, 146.83, 164.81, 196.0,
+    ];
+
     this.beatTimer = window.setInterval(() => {
       const ctx = this.ensureCtx();
       if (!ctx || !this.enabled) return;
       const now = ctx.currentTime;
-      const step = this.beatStep % 8;
-      // Dholak-inspired kick & tap
-      if (step === 0 || step === 3 || step === 4) {
+      const step = this.beatStep % 32;
+
+      // 1. Vintage Dholak/Kick + Snare bounce
+      if (step % 4 === 0) {
         const osc = ctx.createOscillator();
         const g = ctx.createGain();
         osc.type = 'sine';
-        osc.frequency.setValueAtTime(step === 0 ? 115 : 95, now);
-        osc.frequency.exponentialRampToValueAtTime(42, now + 0.1);
-        g.gain.setValueAtTime(0.11, now);
-        g.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+        osc.frequency.setValueAtTime(125, now);
+        osc.frequency.exponentialRampToValueAtTime(46, now + 0.09);
+        g.gain.setValueAtTime(0.12, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
         osc.connect(g).connect(ctx.destination);
         osc.start(now);
-        osc.stop(now + 0.12);
-      }
-      if (step % 2 === 1) {
+        osc.stop(now + 0.11);
+      } else if (step % 4 === 2) {
+        // Snappy vintage woodblock/tabla tap
         const osc = ctx.createOscillator();
         const g = ctx.createGain();
         osc.type = 'triangle';
-        osc.frequency.setValueAtTime(320, now);
-        osc.frequency.exponentialRampToValueAtTime(160, now + 0.04);
-        g.gain.setValueAtTime(0.04, now);
-        g.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+        osc.frequency.setValueAtTime(480, now);
+        osc.frequency.exponentialRampToValueAtTime(210, now + 0.05);
+        g.gain.setValueAtTime(0.06, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
         osc.connect(g).connect(ctx.destination);
         osc.start(now);
-        osc.stop(now + 0.06);
+        osc.stop(now + 0.07);
       }
+
+      // 2. Bouncy Retro Bass
+      const bFreq = bass[step];
+      if (bFreq > 0) {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(bFreq, now);
+        g.gain.setValueAtTime(0.09, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+        osc.connect(g).connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.13);
+      }
+
+      // 3. Quirky Vintage Shehnai / Harmonium Lead
+      const mFreq = melody[step];
+      if (mFreq && mFreq > 0) {
+        const osc = ctx.createOscillator();
+        const filter = ctx.createBiquadFilter();
+        const g = ctx.createGain();
+        osc.type = 'square';
+        // Subtle comedic pitch bend at start of note
+        osc.frequency.setValueAtTime(mFreq * 0.96, now);
+        osc.frequency.linearRampToValueAtTime(mFreq, now + 0.03);
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(1600, now);
+        g.gain.setValueAtTime(0.045, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+        osc.connect(filter).connect(g).connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.14);
+      }
+
       this.beatStep++;
-    }, 155);
+    }, 125); // 120-138 BPM energetic chase tempo
   }
 
   public stopBeat(): void {
