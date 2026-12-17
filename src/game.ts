@@ -24,6 +24,7 @@ import {
   RallyStageRig,
 } from './assets3d';
 import { sound } from './audio';
+import { glbModels, preloadModels } from './models';
 
 export type GameState = 'START' | 'INTRO' | 'PLAYING' | 'PAUSED' | 'DYING' | 'GAMEOVER';
 
@@ -160,6 +161,8 @@ export class IndianRunnerGame {
   private renderer: THREE.WebGLRenderer;
 
   private player: PlayerRig;
+  private glbRunner: THREE.Group | null = null;
+  private runnerMixer: THREE.AnimationMixer | null = null;
   private chasers: THREE.Group[] = [];
   private introScene: IntroGangScene | null = null;
   private segments: THREE.Group[] = [];
@@ -257,8 +260,20 @@ export class IndianRunnerGame {
     }
 
     this.bindEvents();
+    preloadModels(() => this.attachGlbRunner());
     this.lastTime = performance.now();
     this.loop(this.lastTime);
+  }
+
+  private attachGlbRunner(): void {
+    if (!glbModels.runnerScene || this.glbRunner) return;
+    this.glbRunner = glbModels.runnerScene;
+    this.player.group.add(this.glbRunner);
+    if (glbModels.runnerClips.length > 0) {
+      this.runnerMixer = new THREE.AnimationMixer(this.glbRunner);
+      const action = this.runnerMixer.clipAction(glbModels.runnerClips[0]);
+      action.play();
+    }
   }
 
   public getBestScore(): number {
@@ -1152,6 +1167,31 @@ export class IndianRunnerGame {
   }
 
   private animatePlayer(dt: number): void {
+    const useGlb =
+      this.glbRunner !== null &&
+      (this.state === 'PLAYING' || this.state === 'START') &&
+      this.jetpackTimer <= 0;
+
+    if (this.glbRunner) {
+      this.glbRunner.visible = useGlb;
+      this.player.body.visible = !useGlb;
+    }
+
+    if (useGlb && this.glbRunner) {
+      if (this.runnerMixer && !this.isJumping && !this.isSliding) {
+        this.runnerMixer.update(dt * Math.max(0.8, this.speed / 19));
+      }
+      const targetScaleY = this.isSliding ? 0.52 : 1;
+      this.glbRunner.scale.y += (targetScaleY - this.glbRunner.scale.y) * Math.min(1, dt * 18);
+      this.glbRunner.rotation.x = this.isSliding ? 0.45 : this.isJumping ? -0.15 : 0;
+      return;
+    }
+
+    if (this.glbRunner) {
+      this.glbRunner.visible = false;
+      this.player.body.visible = true;
+    }
+
     const targetScaleY = this.isSliding ? 0.52 : 1;
     const targetScaleX = this.isSliding ? 1.18 : 1;
     this.player.body.scale.y += (targetScaleY - this.player.body.scale.y) * Math.min(1, dt * 18);
@@ -1223,6 +1263,10 @@ export class IndianRunnerGame {
   }
 
   private updateDying(dt: number): void {
+    if (this.glbRunner) {
+      this.glbRunner.visible = false;
+      this.player.body.visible = true;
+    }
     this.deathTimer -= dt;
     const elapsed = 2.15 - this.deathTimer;
     const px = this.playerX;

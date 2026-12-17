@@ -64,11 +64,12 @@ body,
 }
 
 .score-val {
-  font-size: 28px;
+  font-size: 30px;
   font-weight: 900;
-  line-height: 1.1;
+  line-height: 1.05;
   font-variant-numeric: tabular-nums;
-  text-shadow: 0 2px 8px rgba(255, 152, 0, 0.4);
+  -webkit-text-stroke: 1.5px #1a0f2e;
+  text-shadow: 0 3px 0 #1a0f2e, 0 4px 12px rgba(255, 152, 0, 0.5);
 }
 
 .sub-stats {
@@ -260,11 +261,13 @@ body,
 }
 
 .game-title {
-  font-size: 36px;
+  font-size: 38px;
   font-weight: 900;
   line-height: 1.02;
   letter-spacing: -0.5px;
   margin-bottom: 10px;
+  -webkit-text-stroke: 1.5px #120822;
+  text-shadow: 0 4px 0 #120822;
 }
 
 .game-title .accent {

@@ -1,4 +1,26 @@
 import * as THREE from 'three';
+import { cloneGlb, glbModels } from './models';
+
+// Subway-Surfers-style Curved World vertex shader!
+function applyCurvedWorld(mat: THREE.Material): void {
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <project_vertex>',
+      `
+      vec4 mvPosition = vec4( transformed, 1.0 );
+      #ifdef USE_INSTANCING
+        mvPosition = instanceMatrix * mvPosition;
+      #endif
+      vec4 worldPos = modelMatrix * mvPosition;
+      float distZ = max(0.0, -worldPos.z);
+      worldPos.y -= distZ * distZ * 0.0022;
+      worldPos.x += distZ * distZ * 0.0007;
+      mvPosition = viewMatrix * worldPos;
+      gl_Position = projectionMatrix * mvPosition;
+      `
+    );
+  };
+}
 
 function makeCanvasTex(
   w: number,
@@ -197,6 +219,9 @@ function sharedMat(key: string, create: () => THREE.Material): THREE.Material {
   let m = matCache.get(key);
   if (!m) {
     m = create();
+    if (m instanceof THREE.MeshStandardMaterial) {
+      applyCurvedWorld(m);
+    }
     matCache.set(key, m);
   }
   return m;
@@ -599,6 +624,12 @@ export function createCow(): { mesh: THREE.Group; tail: THREE.Mesh } {
 // 3. CRASHING CAR
 // ==========================================
 export function createCrashingCar(isTaxi = false): THREE.Group {
+  const glb = isTaxi ? glbModels.carGreen : glbModels.carRed;
+  if (glb) {
+    const car = cloneGlb(glb);
+    car.scale.setScalar(1.15);
+    return car;
+  }
   const car = new THREE.Group();
   const bodyMat = stdMat(isTaxi ? 0xfdd835 : 0xe53935, 0.3, 0.4);
   const roofMat = stdMat(isTaxi ? 0x1a1a1a : 0xe53935, 0.3, 0.3);
@@ -910,31 +941,36 @@ export function createCowPoop(): { mesh: THREE.Group; flies: THREE.Group } {
 
 export function createScooterBiker(isGangster = false): THREE.Group {
   const g = new THREE.Group();
-  const bikeMat = stdMat(isGangster ? 0x1a1a1a : 0x0288d1, 0.35, 0.4);
-  const darkMat = stdMat(0x141414, 0.7);
+  if (glbModels.motorcycle) {
+    const bike = cloneGlb(glbModels.motorcycle);
+    g.add(bike);
+  } else {
+    const bikeMat = stdMat(isGangster ? 0x1a1a1a : 0x0288d1, 0.35, 0.4);
+    const darkMat = stdMat(0x141414, 0.7);
 
-  const deck = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.35, 1.45), bikeMat);
-  deck.position.y = 0.42;
-  g.add(deck);
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.35, 1.45), bikeMat);
+    deck.position.y = 0.42;
+    g.add(deck);
 
-  const frontShield = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.75, 0.24), bikeMat);
-  frontShield.position.set(0, 0.75, -0.55);
-  frontShield.rotation.x = -0.2;
-  g.add(frontShield);
+    const frontShield = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.75, 0.24), bikeMat);
+    frontShield.position.set(0, 0.75, -0.55);
+    frontShield.rotation.x = -0.2;
+    g.add(frontShield);
 
-  const hl = new THREE.Mesh(
-    new THREE.SphereGeometry(0.11, 6, 6),
-    sharedMat('hl_white', () => new THREE.MeshBasicMaterial({ color: 0xfff9c4 }))
-  );
-  hl.position.set(0, 0.96, -0.68);
-  g.add(hl);
+    const hl = new THREE.Mesh(
+      new THREE.SphereGeometry(0.11, 6, 6),
+      sharedMat('hl_white', () => new THREE.MeshBasicMaterial({ color: 0xfff9c4 }))
+    );
+    hl.position.set(0, 0.96, -0.68);
+    g.add(hl);
 
-  [-0.55, 0.55].forEach((z) => {
-    const w = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.14, 8), darkMat);
-    w.rotation.z = Math.PI / 2;
-    w.position.set(0, 0.24, z);
-    g.add(w);
-  });
+    [-0.55, 0.55].forEach((z) => {
+      const w = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.14, 8), darkMat);
+      w.rotation.z = Math.PI / 2;
+      w.position.set(0, 0.24, z);
+      g.add(w);
+    });
+  }
 
   const rider = buildHumanAnatomy({
     skin: 0xc68642,
