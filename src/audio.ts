@@ -168,6 +168,39 @@ class SoundEngine {
     osc.stop(now + 0.25);
   }
 
+  public playScream(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const lfo = ctx.createOscillator();
+    const lfoGain = ctx.createGain();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(420, now);
+    osc.frequency.linearRampToValueAtTime(640, now + 0.25);
+    osc.frequency.exponentialRampToValueAtTime(240, now + 1.4);
+
+    lfo.frequency.setValueAtTime(14, now);
+    lfoGain.gain.setValueAtTime(25, now);
+    lfo.connect(lfoGain).connect(osc.frequency);
+
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(950, now);
+    filter.Q.setValueAtTime(2.5, now);
+
+    gain.gain.setValueAtTime(0.22, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 1.45);
+
+    osc.connect(filter).connect(gain).connect(ctx.destination);
+    lfo.start(now);
+    osc.start(now);
+    lfo.stop(now + 1.46);
+    osc.stop(now + 1.46);
+  }
+
   public playCrash(): void {
     const ctx = this.ensureCtx();
     if (!ctx) return;

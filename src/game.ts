@@ -23,7 +23,18 @@ import {
 } from './assets3d';
 import { sound } from './audio';
 
-export type GameState = 'START' | 'PLAYING' | 'PAUSED' | 'GAMEOVER';
+export type GameState = 'START' | 'PLAYING' | 'PAUSED' | 'DYING' | 'GAMEOVER';
+
+const PARTICLE_GEO = new THREE.BoxGeometry(0.16, 0.16, 0.16);
+const PARTICLE_MATS = new Map<number, THREE.MeshBasicMaterial>();
+function getParticleMat(color: number): THREE.MeshBasicMaterial {
+  let mat = PARTICLE_MATS.get(color);
+  if (!mat) {
+    mat = new THREE.MeshBasicMaterial({ color });
+    PARTICLE_MATS.set(color, mat);
+  }
+  return mat;
+}
 
 type ObstacleKind = 'cow' | 'car' | 'pothole' | 'auto' | 'cart' | 'barrier' | 'poop' | 'bike';
 
@@ -181,6 +192,8 @@ export class IndianRunnerGame {
   private spawnZ = -42;
   private shakeTimer = 0;
   private warningTimer = 0;
+  private deathTimer = 0;
+  private deathKind: ObstacleKind = 'cow';
 
   // Touch input
   private touchStartX = 0;
@@ -211,10 +224,10 @@ export class IndianRunnerGame {
       antialias: true,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.BasicShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
 
@@ -240,7 +253,7 @@ export class IndianRunnerGame {
     const sun = new THREE.DirectionalLight(0xffb74d, 1.5);
     sun.position.set(12, 22, 10);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.mapSize.set(512, 512);
     sun.shadow.camera.near = 1;
     sun.shadow.camera.far = 70;
     sun.shadow.camera.left = -16;
@@ -377,6 +390,8 @@ export class IndianRunnerGame {
 
     this.player.group.position.set(0, 0, 0);
     this.player.group.rotation.set(0, 0, 0);
+    this.player.body.rotation.set(0, 0, 0);
+    this.player.head.rotation.set(0, 0, 0);
     this.player.body.scale.set(1, 1, 1);
     this.player.aura.visible = false;
 
@@ -647,10 +662,11 @@ export class IndianRunnerGame {
   }
 
   private emitBurst(x: number, y: number, z: number, color: number, count: number): void {
-    const geo = new THREE.BoxGeometry(0.16, 0.16, 0.16);
-    const mat = new THREE.MeshBasicMaterial({ color });
-    for (let i = 0; i < count; i++) {
-      const m = new THREE.Mesh(geo, mat);
+    if (this.particles.length >= 40) return;
+    const mat = getParticleMat(color);
+    const n = Math.min(count, 40 - this.particles.length);
+    for (let i = 0; i < n; i++) {
+      const m = new THREE.Mesh(PARTICLE_GEO, mat);
       m.position.set(x, y, z);
       this.scene.add(m);
       this.particles.push({
@@ -658,7 +674,7 @@ export class IndianRunnerGame {
         vx: (Math.random() - 0.5) * 7,
         vy: Math.random() * 6 + 2,
         vz: (Math.random() - 0.5) * 7,
-        life: 0.55 + Math.random() * 0.25,
+        life: 0.5 + Math.random() * 0.25,
       });
     }
   }
@@ -670,6 +686,8 @@ export class IndianRunnerGame {
 
     if (this.state === 'PLAYING') {
       this.updatePlaying(dt);
+    } else if (this.state === 'DYING') {
+      this.updateDying(dt);
     } else if (this.state === 'START') {
       this.runCycle += dt * 6;
       this.animatePlayer(dt);
@@ -1036,6 +1054,7 @@ export class IndianRunnerGame {
     this.player.body.scale.x += (targetScaleX - this.player.body.scale.x) * Math.min(1, dt * 18);
 
     if (this.isJumping) {
+      this.player.body.rotation.x = 0.08;
       this.player.leftLeg.rotation.x = 0.65;
       this.player.rightLeg.rotation.x = -0.55;
       this.player.leftKnee.rotation.x = 0.85;
@@ -1045,6 +1064,7 @@ export class IndianRunnerGame {
       this.player.leftElbow.rotation.x = -0.6;
       this.player.rightElbow.rotation.x = -0.6;
     } else if (this.isSliding) {
+      this.player.body.rotation.x = 0.35;
       this.player.leftLeg.rotation.x = -1.1;
       this.player.rightLeg.rotation.x = -1.1;
       this.player.leftKnee.rotation.x = 0.2;
@@ -1055,6 +1075,8 @@ export class IndianRunnerGame {
       this.player.rightElbow.rotation.x = -0.3;
     } else {
       const s = Math.sin(this.runCycle);
+      this.player.body.rotation.x = -0.14;
+      this.player.body.position.y = Math.abs(s) * 0.08;
       this.player.leftLeg.rotation.x = s * 0.85;
       this.player.rightLeg.rotation.x = -s * 0.85;
       this.player.leftKnee.rotation.x = Math.max(0.08, -s * 1.05);
@@ -1067,12 +1089,110 @@ export class IndianRunnerGame {
   }
 
   private triggerGameOver(kind: ObstacleKind): void {
-    this.state = 'GAMEOVER';
+    this.state = 'DYING';
+    this.deathTimer = 2.15;
+    this.deathKind = kind;
     sound.stopBeat();
-    if (kind === 'cow') sound.playMoo();
-    if (kind === 'poop') sound.playSplat();
-    sound.playCrash();
     this.cb.onCarWarning(false);
+
+    if (kind === 'cow') {
+      sound.playMoo();
+      this.cb.onToast('🐄 MOOOO! DISRESPECTED!');
+    } else if (kind === 'poop') {
+      sound.playSplat();
+      sound.playScream();
+      this.cb.onToast('💩 NOOOOO!! GAU MATA WHY?!');
+    } else if (kind === 'pothole') {
+      sound.playSplat();
+      this.cb.onToast('🕳️ BYE BYE ANKLES!');
+    } else {
+      sound.playCrash();
+      this.cb.onToast('💥 OUCH!!');
+    }
+  }
+
+  private updateDying(dt: number): void {
+    this.deathTimer -= dt;
+    const elapsed = 2.15 - this.deathTimer; // 0 -> 2.15s
+    const px = this.playerX;
+
+    // Reset scale
+    this.player.body.scale.set(1, 1, 1);
+
+    if (this.deathKind === 'poop') {
+      // Turn to face camera (+Z), drop to knees, look up at sky & scream!
+      this.player.body.rotation.y = Math.min(Math.PI, elapsed * 9);
+      this.player.body.rotation.x = 0;
+      this.player.group.position.y = Math.max(-0.36, -elapsed * 1.2);
+      this.player.leftLeg.rotation.x = 1.3;
+      this.player.rightLeg.rotation.x = 1.3;
+      this.player.leftKnee.rotation.x = -1.4;
+      this.player.rightKnee.rotation.x = -1.4;
+      // Head thrown back looking at sky!
+      this.player.head.rotation.x = -0.85;
+      // Arms raised shaking in despair
+      const shake = Math.sin(elapsed * 26) * 0.2;
+      this.player.leftArm.rotation.x = -2.6 + shake;
+      this.player.rightArm.rotation.x = -2.6 - shake;
+      this.player.leftArm.rotation.z = -0.4;
+      this.player.rightArm.rotation.z = 0.4;
+
+      // Camera: dramatic zoom IN to horrified face (0..0.75s), then zoom OUT (0.75..2.15s)!
+      if (elapsed < 0.75) {
+        const k = elapsed / 0.75;
+        this.camera.position.set(px, 2.0 - k * 0.55, 4.5 - k * 2.55);
+      } else {
+        const k = (elapsed - 0.75) / 1.4;
+        this.camera.position.set(px + k * 1.2, 1.45 + k * 4.5, 1.95 + k * 7.2);
+      }
+      this.camera.lookAt(px, 1.25, 0);
+    } else if (this.deathKind === 'car' || this.deathKind === 'auto' || this.deathKind === 'bike') {
+      // Launched spinning into the air!
+      this.player.group.position.y = Math.max(0, Math.sin(Math.min(1, elapsed / 1.5) * Math.PI) * 4.2);
+      this.player.body.rotation.x -= dt * 7.5;
+      this.player.body.rotation.z += dt * 4.5;
+      this.player.leftArm.rotation.x = -2.2;
+      this.player.rightArm.rotation.x = -2.2;
+      this.camera.position.set(px + 1.5, 3.2 + elapsed * 1.4, 5.5 + elapsed * 2.2);
+      this.camera.lookAt(px, this.player.group.position.y + 0.8, 0);
+    } else if (this.deathKind === 'pothole') {
+      // Sinks into the pothole waving hands goodbye!
+      this.player.body.rotation.y = Math.min(Math.PI, elapsed * 8);
+      this.player.group.position.y = Math.max(-1.25, -elapsed * 1.4);
+      this.player.leftArm.rotation.x = -2.8 + Math.sin(elapsed * 18) * 0.3;
+      this.player.rightArm.rotation.x = -2.8 - Math.sin(elapsed * 18) * 0.3;
+      this.camera.position.set(px, 2.2 + elapsed * 1.5, 3.2 + elapsed * 2.5);
+      this.camera.lookAt(px, 0.5, 0);
+    } else {
+      // Cow / Cart / Barrier: sits down sad holding head, camera zooms in then out!
+      this.player.body.rotation.y = Math.min(Math.PI, elapsed * 8);
+      this.player.group.position.y = Math.max(-0.42, -elapsed * 1.1);
+      this.player.leftLeg.rotation.x = -1.45;
+      this.player.rightLeg.rotation.x = -1.45;
+      this.player.head.rotation.x = 0.4 + Math.sin(elapsed * 8) * 0.12;
+      this.player.leftArm.rotation.x = -2.1;
+      this.player.rightArm.rotation.x = -2.1;
+      this.player.leftElbow.rotation.x = -1.4;
+      this.player.rightElbow.rotation.x = -1.4;
+
+      if (elapsed < 0.75) {
+        const k = elapsed / 0.75;
+        this.camera.position.set(px, 2.2 - k * 0.7, 4.5 - k * 2.3);
+      } else {
+        const k = (elapsed - 0.75) / 1.4;
+        this.camera.position.set(px, 1.5 + k * 3.8, 2.2 + k * 6.5);
+      }
+      this.camera.lookAt(px, 1.0, 0);
+    }
+
+    if (this.deathTimer <= 0) {
+      this.finishGameOver();
+    }
+  }
+
+  private finishGameOver(): void {
+    this.state = 'GAMEOVER';
+    const kind = this.deathKind;
 
     const mult = this.chaiTimer > 0 ? 2 : 1;
     const finalScore = Math.floor(this.distance * mult) + this.bonusScore;

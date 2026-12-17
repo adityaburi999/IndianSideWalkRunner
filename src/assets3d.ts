@@ -198,8 +198,13 @@ export function getShadowTex(): THREE.CanvasTexture {
   return shadowTex;
 }
 
+const signTexCache = new Map<string, THREE.CanvasTexture>();
+
 function makeSignTex(title: string, bg: string, fg: string): THREE.CanvasTexture {
-  return makeCanvasTex(256, 96, (ctx, w, h) => {
+  const key = `${title}|${bg}|${fg}`;
+  const cached = signTexCache.get(key);
+  if (cached) return cached;
+  const tex = makeCanvasTex(256, 96, (ctx, w, h) => {
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
     ctx.strokeStyle = fg;
@@ -211,6 +216,8 @@ function makeSignTex(title: string, bg: string, fg: string): THREE.CanvasTexture
     ctx.textBaseline = 'middle';
     ctx.fillText(title, w / 2, h / 2);
   });
+  signTexCache.set(key, tex);
+  return tex;
 }
 
 // ==========================================
