@@ -2,28 +2,33 @@ import * as THREE from 'three';
 import {
   createAutoRickshaw,
   createChaiCart,
-  createChaiPowerup,
   createCitySkyline,
   createCoin,
   createCow,
   createCowPoop,
   createCrashingCar,
+  createIntroGangScene,
   createOverheadBarrier,
   createPedestrian,
   createPlayer,
   createPothole,
+  createPowerupMesh,
   createRallyStage,
   createScooterBiker,
   createSkyDome,
   createStreetSegment,
   createZebraCrosswalk,
+  IntroGangScene,
   PedestrianRig,
   PlayerRig,
   RallyStageRig,
 } from './assets3d';
 import { sound } from './audio';
 
-export type GameState = 'START' | 'PLAYING' | 'PAUSED' | 'DYING' | 'GAMEOVER';
+export type GameState = 'START' | 'INTRO' | 'PLAYING' | 'PAUSED' | 'DYING' | 'GAMEOVER';
+
+type ObstacleKind = 'cow' | 'car' | 'pothole' | 'auto' | 'cart' | 'barrier' | 'poop' | 'bike';
+type PowerupKind = 'chai' | 'jetpack' | 'magnet' | 'spring';
 
 const PARTICLE_GEO = new THREE.BoxGeometry(0.16, 0.16, 0.16);
 const PARTICLE_MATS = new Map<number, THREE.MeshBasicMaterial>();
@@ -36,23 +41,20 @@ function getParticleMat(color: number): THREE.MeshBasicMaterial {
   return mat;
 }
 
-type ObstacleKind = 'cow' | 'car' | 'pothole' | 'auto' | 'cart' | 'barrier' | 'poop' | 'bike';
-
 interface ObstacleEntity {
   kind: ObstacleKind;
   mesh: THREE.Group;
-  lane: number; // 0, 1, 2
+  lane: number;
   z: number;
   width: number;
   depth: number;
-  minY: number; // bottom of hitbox
-  maxY: number; // top of hitbox (jumpable if playerY >= maxY - 0.15)
+  minY: number;
+  maxY: number;
   passed: boolean;
   smashed: boolean;
   velY?: number;
   velX?: number;
   rotSpeed?: number;
-  // Special behaviors
   tail?: THREE.Mesh;
   flies?: THREE.Group;
   startX?: number;
@@ -66,7 +68,7 @@ interface ObstacleEntity {
 }
 
 interface CollectibleEntity {
-  kind: 'coin' | 'chai';
+  kind: 'coin' | PowerupKind;
   mesh: THREE.Object3D;
   lane: number;
   y: number;
@@ -83,8 +85,8 @@ interface Particle {
 }
 
 const LANE_X = [-2.4, 0, 2.4];
-const SEG_LEN = 24;
-const NUM_SEGS = 7;
+const SEG_LEN = 26;
+const NUM_SEGS = 5;
 
 const TROLL_REASONS: Record<ObstacleKind, string[]> = {
   cow: [
@@ -158,6 +160,8 @@ export class IndianRunnerGame {
   private renderer: THREE.WebGLRenderer;
 
   private player: PlayerRig;
+  private chasers: THREE.Group[] = [];
+  private introScene: IntroGangScene | null = null;
   private segments: THREE.Group[] = [];
   private bgTraffic: { mesh: THREE.Group; speed: number }[] = [];
   private pedestrians: { rig: PedestrianRig; z: number; walkSpeed: number; phase: number }[] = [];
@@ -188,10 +192,19 @@ export class IndianRunnerGame {
   private bonusScore = 0;
   private coins = 0;
   private bestScore = 0;
+
+  // Superpowers & Chase
   private chaiTimer = 0;
+  private jetpackTimer = 0;
+  private magnetTimer = 0;
+  private springTimer = 0;
+  private gangsterChaseTimer = 0;
+
   private spawnZ = -42;
   private shakeTimer = 0;
   private warningTimer = 0;
+  private introTimer = 0;
+  private introStage = 0;
   private deathTimer = 0;
   private deathKind: ObstacleKind = 'cow';
 
@@ -205,16 +218,15 @@ export class IndianRunnerGame {
     this.cb = cb;
     this.bestScore = Number(localStorage.getItem('isr_best') || '0');
 
-    // Scene setup (warm golden-hour Indian evening sky)
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x3b185f);
-    this.scene.fog = new THREE.FogExp2(0x3b185f, 0.0095);
+    this.scene.fog = new THREE.FogExp2(0x3b185f, 0.011);
 
     this.camera = new THREE.PerspectiveCamera(
       62,
       window.innerWidth / window.innerHeight,
       0.1,
-      180
+      160
     );
     this.camera.position.set(0, 4.4, 7.2);
     this.camera.lookAt(0, 1.5, -8);
@@ -224,10 +236,9 @@ export class IndianRunnerGame {
       antialias: true,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.BasicShadowMap;
+    this.renderer.shadowMap.enabled = false;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
 
@@ -236,6 +247,14 @@ export class IndianRunnerGame {
 
     this.player = createPlayer();
     this.scene.add(this.player.group);
+
+    // 2 Gangster Bikers that chase behind the player!
+    for (let i = 0; i < 2; i++) {
+      const chaser = createScooterBiker(true);
+      chaser.visible = false;
+      this.scene.add(chaser);
+      this.chasers.push(chaser);
+    }
 
     this.bindEvents();
     this.lastTime = performance.now();
@@ -247,25 +266,12 @@ export class IndianRunnerGame {
   }
 
   private setupLights(): void {
-    const hemi = new THREE.HemisphereLight(0xffd180, 0x311b92, 0.95);
+    const hemi = new THREE.HemisphereLight(0xffd180, 0x311b92, 1.05);
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(0xffb74d, 1.5);
+    const sun = new THREE.DirectionalLight(0xffb74d, 1.45);
     sun.position.set(12, 22, 10);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(512, 512);
-    sun.shadow.camera.near = 1;
-    sun.shadow.camera.far = 70;
-    sun.shadow.camera.left = -16;
-    sun.shadow.camera.right = 16;
-    sun.shadow.camera.top = 20;
-    sun.shadow.camera.bottom = -20;
     this.scene.add(sun);
-
-    // Subtle cool rim light from behind-left for character/vehicle pop
-    const rim = new THREE.DirectionalLight(0x7c4dff, 0.65);
-    rim.position.set(-10, 8, -14);
-    this.scene.add(rim);
   }
 
   private setupEnvironment(): void {
@@ -279,14 +285,11 @@ export class IndianRunnerGame {
       this.scene.add(seg);
     }
 
-    // Live background traffic on the adjacent road
-    for (let i = 0; i < 3; i++) {
-      const isAuto = i === 1;
-      const mesh = isAuto ? createAutoRickshaw() : createCrashingCar(i === 2);
-      const laneX = i % 2 === 0 ? 7.2 : 11.4;
-      mesh.position.set(laneX, -0.35, -25 - i * 42);
+    for (let i = 0; i < 2; i++) {
+      const mesh = i === 0 ? createAutoRickshaw() : createCrashingCar(true);
+      mesh.position.set(i === 0 ? 7.2 : 11.4, -0.35, -30 - i * 48);
       this.scene.add(mesh);
-      this.bgTraffic.push({ mesh, speed: isAuto ? 14 : 22 });
+      this.bgTraffic.push({ mesh, speed: i === 0 ? 14 : 22 });
     }
   }
 
@@ -297,8 +300,11 @@ export class IndianRunnerGame {
       this.renderer.setSize(window.innerWidth, window.innerHeight);
     });
 
-    // Keyboard controls
     window.addEventListener('keydown', (e) => {
+      if (this.state === 'INTRO') {
+        this.finishIntro();
+        return;
+      }
       if (this.state !== 'PLAYING') return;
       if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') this.moveLane(-1);
       if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') this.moveLane(1);
@@ -306,10 +312,13 @@ export class IndianRunnerGame {
       if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') this.slide();
     });
 
-    // Touch swipe controls (low-latency)
     this.canvas.addEventListener(
       'touchstart',
       (e) => {
+        if (this.state === 'INTRO') {
+          this.finishIntro();
+          return;
+        }
         if (this.state !== 'PLAYING') return;
         const t = e.touches[0];
         this.touchStartX = t.clientX;
@@ -326,7 +335,7 @@ export class IndianRunnerGame {
         const t = e.touches[0];
         const dx = t.clientX - this.touchStartX;
         const dy = t.clientY - this.touchStartY;
-        const threshold = 26;
+        const threshold = 24;
 
         if (Math.abs(dx) > threshold || Math.abs(dy) > threshold) {
           this.touchHandled = true;
@@ -346,6 +355,33 @@ export class IndianRunnerGame {
   public start(): void {
     sound.unlock();
     this.resetWorld();
+    this.startIntro();
+  }
+
+  private startIntro(): void {
+    this.state = 'INTRO';
+    this.introTimer = 3.2;
+    this.introStage = 0;
+    this.introScene = createIntroGangScene();
+    this.introScene.group.position.set(0, 0, -5.2);
+    this.scene.add(this.introScene.group);
+
+    this.player.group.position.set(0, 0, 1.5);
+    this.player.body.rotation.y = 0;
+    this.player.tauntFinger.visible = false;
+    this.cb.onToast('😈 WALKING UP TO BHAI-LOG...');
+  }
+
+  private finishIntro(): void {
+    if (this.state !== 'INTRO') return;
+    if (this.introScene) {
+      this.scene.remove(this.introScene.group);
+      this.introScene = null;
+    }
+    this.player.tauntFinger.visible = false;
+    this.player.body.rotation.y = 0;
+    this.player.group.position.set(0, 0, 0);
+    this.gangsterChaseTimer = 5.0;
     this.state = 'PLAYING';
     sound.startBeat();
   }
@@ -372,6 +408,10 @@ export class IndianRunnerGame {
     this.pedestrians.forEach((p) => this.scene.remove(p.rig.mesh));
     this.rallyStages.forEach((r) => this.scene.remove(r.rig.mesh));
     this.crosswalks.forEach((c) => this.scene.remove(c));
+    if (this.introScene) {
+      this.scene.remove(this.introScene.group);
+      this.introScene = null;
+    }
     this.obstacles = [];
     this.collectibles = [];
     this.particles = [];
@@ -394,18 +434,24 @@ export class IndianRunnerGame {
     this.player.head.rotation.set(0, 0, 0);
     this.player.body.scale.set(1, 1, 1);
     this.player.aura.visible = false;
+    this.player.jetpack.visible = false;
+    this.player.tauntFinger.visible = false;
+    this.chasers.forEach((c) => (c.visible = false));
 
-    this.speed = 18.5;
+    this.speed = 19;
     this.distance = 0;
     this.bonusScore = 0;
     this.coins = 0;
     this.chaiTimer = 0;
+    this.jetpackTimer = 0;
+    this.magnetTimer = 0;
+    this.springTimer = 0;
+    this.gangsterChaseTimer = 0;
     this.spawnZ = -40;
     this.shakeTimer = 0;
     this.warningTimer = 0;
     this.cb.onCarWarning(false);
 
-    // Pre-populate initial obstacles
     for (let i = 0; i < 4; i++) {
       this.spawnWave();
     }
@@ -419,20 +465,21 @@ export class IndianRunnerGame {
   }
 
   private jump(): void {
+    if (this.jetpackTimer > 0) return;
     if (!this.isJumping) {
       this.isJumping = true;
       this.isSliding = false;
-      this.velY = 14.8;
+      this.velY = this.springTimer > 0 ? 20.5 : 15.0;
       sound.playJump();
-      this.emitBurst(this.playerX, 0.2, 0, 0xd7ccc8, 6);
+      this.emitBurst(this.playerX, 0.2, 0, 0xd7ccc8, 4);
     } else {
       this.jumpBufferTimer = 0.16;
     }
   }
 
   private slide(): void {
+    if (this.jetpackTimer > 0) return;
     if (this.isJumping) {
-      // Fast-fall!
       this.velY = Math.min(this.velY, -24);
     }
     this.isSliding = true;
@@ -441,15 +488,14 @@ export class IndianRunnerGame {
   }
 
   private spawnWave(): void {
-    const gap = Math.max(15, 25 - (this.speed - 18) * 0.28);
+    const gap = Math.max(16, 25 - (this.speed - 18) * 0.25);
     const z = this.spawnZ;
     this.spawnZ -= gap;
 
     const roll = Math.random();
     const lane = Math.floor(Math.random() * 3);
 
-    // Spawn sidewalk pedestrians on outer edges
-    if (Math.random() < 0.75) {
+    if (Math.random() < 0.55 && this.pedestrians.length < 5) {
       const rig = createPedestrian();
       const sideX = Math.random() < 0.5 ? -3.65 : 3.65;
       rig.mesh.position.set(sideX, 0, z - 4);
@@ -463,32 +509,24 @@ export class IndianRunnerGame {
       });
     }
 
-    // Spawn Election Rally Stage with dancing politicians periodically!
-    if (Math.random() < 0.22) {
+    if (Math.random() < 0.18 && this.rallyStages.length < 2) {
       const rig = createRallyStage();
       rig.mesh.position.set(-5.3, 0, z - 2);
       this.scene.add(rig.mesh);
       this.rallyStages.push({ rig, z: z - 2 });
     }
 
-    // Choose obstacle type with Cows, Cow Poop, Crashing Cars & Crosswalk Bikes!
-    if (roll < 0.20) {
-      // Sacred Cow + occasional Cow Poop behind/beside it!
+    if (roll < 0.2) {
       this.addObstacle('cow', lane, z);
-      if (Math.random() < 0.6) {
-        this.addObstacle('poop', (lane + 1) % 3, z - 3);
-      }
+      if (Math.random() < 0.6) this.addObstacle('poop', (lane + 1) % 3, z - 3);
       this.spawnCoinArc(lane, z, true);
     } else if (roll < 0.32) {
-      // Cow Poop on sidewalk/road
       this.addObstacle('poop', lane, z);
       this.spawnCoinArc(lane, z, true);
     } else if (roll < 0.48 && this.distance > 35) {
-      // Realistic Crashing Car from the road onto sidewalk!
       this.addObstacle('car', lane, z);
       this.spawnCoinArc(lane, z, true);
-    } else if (roll < 0.60 && this.distance > 25) {
-      // Scooter/Bike crossing on Zebra Crosswalk!
+    } else if (roll < 0.6 && this.distance > 25) {
       const cw = createZebraCrosswalk();
       cw.position.set(0, 0, z);
       this.scene.add(cw);
@@ -496,29 +534,20 @@ export class IndianRunnerGame {
       this.addObstacle('bike', lane, z);
       this.spawnCoinLine((lane + 1) % 3, z);
     } else if (roll < 0.72) {
-      // Pothole (jump over)
       this.addObstacle('pothole', lane, z);
       this.spawnCoinLine((lane + 1) % 3, z);
     } else if (roll < 0.83) {
-      // Overhead Barrier (slide under)
       this.addObstacle('barrier', lane, z);
       this.spawnCoinLine(lane, z);
     } else if (roll < 0.93) {
-      // Auto-Rickshaw + maybe a cow in another lane!
       this.addObstacle('auto', lane, z);
-      if (this.distance > 120 && Math.random() < 0.55) {
-        const other = (lane + 1 + Math.floor(Math.random() * 2)) % 3;
-        this.addObstacle('cow', other, z - 2);
-      }
       const freeLane = [0, 1, 2].find((l) => l !== lane) ?? 0;
       this.spawnCoinLine(freeLane, z);
     } else {
-      // Chai Cart
       this.addObstacle('cart', lane, z);
-      if (Math.random() < 0.4) {
-        const freeLane = (lane + 1) % 3;
-        this.addPowerup(freeLane, z);
-      }
+      const freeLane = (lane + 1) % 3;
+      const powers: PowerupKind[] = ['jetpack', 'magnet', 'spring', 'chai'];
+      this.addPowerup(powers[Math.floor(Math.random() * powers.length)], freeLane, z);
     }
   }
 
@@ -531,7 +560,7 @@ export class IndianRunnerGame {
     let tail: THREE.Mesh | undefined;
     let flies: THREE.Group | undefined;
     let startX = LANE_X[lane];
-    let targetX = LANE_X[lane];
+    const targetX = LANE_X[lane];
     let bikeSpeed = 0;
 
     switch (kind) {
@@ -554,7 +583,7 @@ export class IndianRunnerGame {
         break;
       }
       case 'bike': {
-        mesh = createScooterBiker();
+        mesh = createScooterBiker(false);
         const fromRight = Math.random() < 0.5;
         startX = fromRight ? 7.5 : -6.5;
         bikeSpeed = fromRight ? -5.5 : 5.5;
@@ -566,13 +595,11 @@ export class IndianRunnerGame {
       }
       case 'car': {
         mesh = createCrashingCar(Math.random() < 0.45);
-        // Starts on the adjacent road on the right, crashes onto target lane!
         startX = 10.5;
-        targetX = LANE_X[lane];
         mesh.rotation.y = 0.35;
         width = 1.65;
         depth = 2.8;
-        maxY = 1.25; // Jumpable over the hood!
+        maxY = 1.25;
         break;
       }
       case 'pothole': {
@@ -586,21 +613,21 @@ export class IndianRunnerGame {
         mesh = createAutoRickshaw();
         width = 1.45;
         depth = 2.1;
-        maxY = 2.3; // Must dodge
+        maxY = 2.3;
         break;
       }
       case 'cart': {
         mesh = createChaiCart();
         width = 1.55;
         depth = 1.4;
-        maxY = 2.5; // Must dodge
+        maxY = 2.5;
         break;
       }
       case 'barrier': {
         mesh = createOverheadBarrier();
         width = 1.8;
         depth = 0.6;
-        minY = 1.15; // Slide under!
+        minY = 1.15;
         maxY = 2.5;
         break;
       }
@@ -644,27 +671,27 @@ export class IndianRunnerGame {
     }
   }
 
-  private spawnCoinLine(lane: number, z: number): void {
+  private spawnCoinLine(lane: number, z: number, y = 0.75): void {
     for (let i = -1; i <= 2; i++) {
       const mesh = createCoin();
       const cz = z + i * 1.6;
-      mesh.position.set(LANE_X[lane], 0.75, cz);
+      mesh.position.set(LANE_X[lane], y, cz);
       this.scene.add(mesh);
-      this.collectibles.push({ kind: 'coin', mesh, lane, y: 0.75, z: cz, collected: false });
+      this.collectibles.push({ kind: 'coin', mesh, lane, y, z: cz, collected: false });
     }
   }
 
-  private addPowerup(lane: number, z: number): void {
-    const mesh = createChaiPowerup();
+  private addPowerup(kind: PowerupKind, lane: number, z: number): void {
+    const mesh = createPowerupMesh(kind);
     mesh.position.set(LANE_X[lane], 0.7, z);
     this.scene.add(mesh);
-    this.collectibles.push({ kind: 'chai', mesh, lane, y: 0.7, z, collected: false });
+    this.collectibles.push({ kind, mesh, lane, y: 0.7, z, collected: false });
   }
 
   private emitBurst(x: number, y: number, z: number, color: number, count: number): void {
-    if (this.particles.length >= 40) return;
+    if (this.particles.length >= 36) return;
     const mat = getParticleMat(color);
-    const n = Math.min(count, 40 - this.particles.length);
+    const n = Math.min(count, 36 - this.particles.length);
     for (let i = 0; i < n; i++) {
       const m = new THREE.Mesh(PARTICLE_GEO, mat);
       m.position.set(x, y, z);
@@ -674,7 +701,7 @@ export class IndianRunnerGame {
         vx: (Math.random() - 0.5) * 7,
         vy: Math.random() * 6 + 2,
         vz: (Math.random() - 0.5) * 7,
-        life: 0.5 + Math.random() * 0.25,
+        life: 0.45 + Math.random() * 0.2,
       });
     }
   }
@@ -684,7 +711,9 @@ export class IndianRunnerGame {
     const dt = Math.min(0.05, (now - this.lastTime) / 1000);
     this.lastTime = now;
 
-    if (this.state === 'PLAYING') {
+    if (this.state === 'INTRO') {
+      this.updateIntro(dt);
+    } else if (this.state === 'PLAYING') {
       this.updatePlaying(dt);
     } else if (this.state === 'DYING') {
       this.updateDying(dt);
@@ -698,9 +727,61 @@ export class IndianRunnerGame {
     this.renderer.render(this.scene, this.camera);
   };
 
+  private updateIntro(dt: number): void {
+    this.introTimer -= dt;
+    const elapsed = 3.2 - this.introTimer;
+
+    if (elapsed < 1.1) {
+      // Walk up to gangsters and flash cheeky finger!
+      const k = elapsed / 1.1;
+      this.player.group.position.z = 1.5 - k * 3.5;
+      this.runCycle += dt * 8;
+      this.animatePlayer(dt);
+      this.camera.position.set(2.4, 2.2, 1.5);
+      this.camera.lookAt(0, 1.4, -3.5);
+    } else if (elapsed < 2.1) {
+      if (this.introStage === 0) {
+        this.introStage = 1;
+        this.player.tauntFinger.visible = true;
+        this.player.rightArm.rotation.x = -1.6;
+        this.player.rightElbow.rotation.x = -0.5;
+        sound.playHorn();
+        this.cb.onToast('🖕 TATA BHAI-LOG!!');
+      }
+      if (this.introScene) {
+        this.introScene.gangsters.forEach((g, idx) => {
+          g.body.position.y = Math.abs(Math.sin(elapsed * 14 + idx)) * 0.35;
+          g.leftArm.rotation.x = -2.2;
+          g.rightArm.rotation.x = -2.2;
+        });
+      }
+      this.camera.position.set(1.8 - (elapsed - 1.1) * 1.2, 2.0, -0.5);
+      this.camera.lookAt(0, 1.4, -3.8);
+    } else {
+      if (this.introStage === 1) {
+        this.introStage = 2;
+        this.player.tauntFinger.visible = false;
+        sound.playViralScream();
+        this.cb.onToast('🤬 OYE RUKK!! BHAAG!!');
+      }
+      const k = (elapsed - 2.1) / 1.1;
+      this.player.group.position.z = -2.0 + k * 2.0;
+      this.runCycle += dt * 14;
+      this.animatePlayer(dt);
+      if (this.introScene) {
+        this.introScene.group.position.z += dt * 5;
+      }
+      this.camera.position.set((1 - k) * 0.6, 2.2 + k * 2.2, 1.5 + k * 5.7);
+      this.camera.lookAt(0, 1.5, -8);
+    }
+
+    if (this.introTimer <= 0) {
+      this.finishIntro();
+    }
+  }
+
   private updatePlaying(dt: number): void {
-    // Speed & distance ramp
-    this.speed = Math.min(44, this.speed + dt * 0.38);
+    this.speed = Math.min(44, this.speed + dt * 0.35);
     const mult = this.chaiTimer > 0 ? 2 : 1;
     const dz = this.speed * dt;
     this.distance += dz;
@@ -714,17 +795,50 @@ export class IndianRunnerGame {
       this.player.aura.visible = false;
     }
 
+    if (this.magnetTimer > 0) this.magnetTimer = Math.max(0, this.magnetTimer - dt);
+    if (this.springTimer > 0) this.springTimer = Math.max(0, this.springTimer - dt);
+
+    // Diwali Rocket Jetpack Fly!
+    if (this.jetpackTimer > 0) {
+      this.jetpackTimer = Math.max(0, this.jetpackTimer - dt);
+      this.player.jetpack.visible = true;
+      this.playerY += (5.2 - this.playerY) * Math.min(1, dt * 6);
+      this.velY = 0;
+      this.isJumping = false;
+      if (Math.random() < 0.3) this.emitBurst(this.playerX, this.playerY + 0.5, 0.35, 0xff9100, 1);
+      if (Math.random() < 0.14) {
+        const coin = createCoin();
+        const cLane = Math.floor(Math.random() * 3);
+        coin.position.set(LANE_X[cLane], 5.2, -32);
+        this.scene.add(coin);
+        this.collectibles.push({ kind: 'coin', mesh: coin, lane: cLane, y: 5.2, z: -32, collected: false });
+      }
+    } else {
+      this.player.jetpack.visible = false;
+    }
+
+    // Gangster Bikers Chasing Right Behind!
+    if (this.gangsterChaseTimer > 0) {
+      this.gangsterChaseTimer = Math.max(0, this.gangsterChaseTimer - dt);
+      this.chasers.forEach((c, idx) => {
+        c.visible = true;
+        const targetX = this.playerX + (idx === 0 ? -0.95 : 0.95);
+        c.position.x += (targetX - c.position.x) * Math.min(1, dt * 8);
+        c.position.z = 3.2 + Math.sin(this.runCycle * 0.4 + idx) * 0.35;
+      });
+    } else {
+      this.chasers.forEach((c) => (c.visible = false));
+    }
+
     if (this.warningTimer > 0) {
       this.warningTimer -= dt;
       if (this.warningTimer <= 0) this.cb.onCarWarning(false);
     }
 
-    // Spawn new waves
-    while (this.spawnZ > -95) {
+    while (this.spawnZ > -90) {
       this.spawnWave();
     }
 
-    // Scroll street segments
     for (const seg of this.segments) {
       seg.position.z += dz;
       if (seg.position.z > SEG_LEN + 10) {
@@ -732,15 +846,13 @@ export class IndianRunnerGame {
       }
     }
 
-    // Live background traffic on road
     for (const t of this.bgTraffic) {
-      t.mesh.position.z += (dz + t.speed * dt);
+      t.mesh.position.z += dz + t.speed * dt;
       if (t.mesh.position.z > 18) {
-        t.mesh.position.z = -120 - Math.random() * 40;
+        t.mesh.position.z = -110 - Math.random() * 30;
       }
     }
 
-    // Sidewalk pedestrians walking
     for (let i = this.pedestrians.length - 1; i >= 0; i--) {
       const p = this.pedestrians[i];
       p.z += dz + p.walkSpeed * dt;
@@ -753,15 +865,12 @@ export class IndianRunnerGame {
       p.rig.rightKnee.rotation.x = Math.max(0, swing * 0.9);
       p.rig.leftArm.rotation.x = -swing * 0.7;
       p.rig.rightArm.rotation.x = swing * 0.7;
-      p.rig.leftElbow.rotation.x = -0.35;
-      p.rig.rightElbow.rotation.x = -0.35;
       if (p.z > 14) {
         this.scene.remove(p.rig.mesh);
         this.pedestrians.splice(i, 1);
       }
     }
 
-    // Election rally stages with dancing politicians!
     for (let i = this.rallyStages.length - 1; i >= 0; i--) {
       const r = this.rallyStages[i];
       r.z += dz;
@@ -773,10 +882,6 @@ export class IndianRunnerGame {
         d.group.rotation.z = Math.sin(t * 0.7 + idx) * 0.12;
         d.leftArm.rotation.z = -1.9 - Math.sin(t * 1.4 + idx) * 0.65;
         d.rightArm.rotation.z = 1.9 + Math.cos(t * 1.4 + idx) * 0.65;
-        d.leftElbow.rotation.z = -0.5;
-        d.rightElbow.rotation.z = 0.5;
-        d.leftKnee.rotation.x = bounce * 1.4;
-        d.rightKnee.rotation.x = bounce * 1.4;
       });
       if (r.z > 18) {
         this.scene.remove(r.rig.mesh);
@@ -784,7 +889,6 @@ export class IndianRunnerGame {
       }
     }
 
-    // Zebra crosswalks scrolling
     for (let i = this.crosswalks.length - 1; i >= 0; i--) {
       const cw = this.crosswalks[i];
       cw.position.z += dz;
@@ -794,15 +898,13 @@ export class IndianRunnerGame {
       }
     }
 
-    // Player lateral movement + banking tilt
     const targetX = LANE_X[this.lane];
     const dx = targetX - this.playerX;
     this.playerX += dx * Math.min(1, dt * 15);
     this.player.group.position.x = this.playerX;
     this.player.group.rotation.z = -dx * 0.11;
 
-    // Player vertical physics
-    if (this.isJumping) {
+    if (this.jetpackTimer <= 0 && (this.isJumping || this.playerY > 0)) {
       this.velY -= 38 * dt;
       this.playerY += this.velY * dt;
       if (this.playerY <= 0) {
@@ -817,16 +919,10 @@ export class IndianRunnerGame {
     }
     this.player.group.position.y = this.playerY;
     this.player.shadow.position.y = -this.playerY + 0.03;
-    const shadowScale = Math.max(0.35, 1 - this.playerY * 0.2);
+    const shadowScale = Math.max(0.35, 1 - this.playerY * 0.15);
     this.player.shadow.scale.set(shadowScale, shadowScale, 1);
 
-    if (!this.isJumping && Math.random() < 0.25) {
-      this.emitBurst(this.playerX + (Math.random() - 0.5) * 0.3, 0.08, 0.2, 0xbcaaa4, 1);
-    }
-
     if (this.jumpBufferTimer > 0) this.jumpBufferTimer -= dt;
-
-    // Slide timer
     if (this.isSliding) {
       this.slideTimer -= dt;
       if (this.slideTimer <= 0) this.isSliding = false;
@@ -835,12 +931,10 @@ export class IndianRunnerGame {
     this.runCycle += dt * this.speed * 0.65;
     this.animatePlayer(dt);
 
-    // Player hitbox
     const pMinY = this.playerY;
     const pMaxY = this.playerY + (this.isSliding ? 0.85 : 1.85);
     const pHalfW = 0.42;
 
-    // Update obstacles
     for (let i = this.obstacles.length - 1; i >= 0; i--) {
       const o = this.obstacles[i];
       if (o.smashed) {
@@ -848,7 +942,6 @@ export class IndianRunnerGame {
         o.mesh.position.x += (o.velX ?? 0) * dt;
         o.mesh.position.z -= 25 * dt;
         o.mesh.rotation.x += (o.rotSpeed ?? 8) * dt;
-        o.mesh.rotation.z += (o.rotSpeed ?? 6) * dt;
         if (o.mesh.position.y > 22) {
           this.scene.remove(o.mesh);
           this.obstacles.splice(i, 1);
@@ -859,7 +952,6 @@ export class IndianRunnerGame {
       o.z += dz;
       o.mesh.position.z = o.z;
 
-      // Cow tail swish & troll sideways walk
       if (o.kind === 'cow') {
         if (o.tail) o.tail.rotation.z = Math.sin(this.runCycle * 0.7) * 0.4;
         if (o.cowWalkDir && o.z > -26 && o.z < -4) {
@@ -867,18 +959,14 @@ export class IndianRunnerGame {
         }
       }
 
-      // Cow Poop buzzing flies
       if (o.kind === 'poop' && o.flies) {
         o.flies.rotation.y += dt * 7;
-        o.flies.position.y = Math.sin(this.runCycle) * 0.06;
       }
 
-      // Scooter/Bike crossing on Zebra Crosswalk!
       if (o.kind === 'bike' && o.z > -35) {
         o.mesh.position.x += (o.bikeSpeed ?? 0) * dt;
       }
 
-      // Realistic Crashing Car from road onto sidewalk!
       if (o.kind === 'car') {
         if (!o.swerveTriggered && o.z > -42) {
           o.swerveTriggered = true;
@@ -891,47 +979,39 @@ export class IndianRunnerGame {
           const diff = o.targetX - curX;
           o.mesh.position.x += diff * Math.min(1, dt * 5.2);
 
-          // Trigger violent curb-impact crash when hitting the sidewalk!
           if (!o.crashed && curX <= 4.35) {
             o.crashed = true;
             o.crashVelY = 6.2;
             o.crashBounceY = 0;
             this.shakeTimer = 0.22;
             sound.playCrash();
-            // Fireball + smoke + sparks burst!
-            this.emitBurst(curX, 0.8, o.z, 0xff3d00, 12);
-            this.emitBurst(curX, 1.1, o.z, 0xffd54f, 8);
-            this.emitBurst(curX, 1.3, o.z, 0x212121, 8);
+            this.emitBurst(curX, 0.8, o.z, 0xff3d00, 6);
+            this.emitBurst(curX, 1.1, o.z, 0xffd54f, 4);
           }
 
           if (o.crashed) {
-            // Bounce & tilt violently onto sidewalk
             o.crashVelY = (o.crashVelY ?? 0) - 24 * dt;
             o.crashBounceY = Math.max(0, (o.crashBounceY ?? 0) + o.crashVelY * dt);
             if (o.crashBounceY === 0 && (o.crashVelY ?? 0) < -2) {
               o.crashVelY = Math.abs(o.crashVelY ?? 0) * 0.35;
             }
             o.mesh.position.y = o.crashBounceY;
-            o.mesh.rotation.z = Math.sin(o.z * 0.6) * 0.26 + (Math.abs(diff) > 0.4 ? 0.25 : 0.08);
+            o.mesh.rotation.z = Math.sin(o.z * 0.6) * 0.26 + 0.14;
             o.mesh.rotation.y = Math.min(0.65, Math.abs(diff) * 0.16);
-            if (Math.random() < 0.6) {
-              this.emitBurst(curX, 0.5, o.z, Math.random() < 0.5 ? 0xff5722 : 0x333333, 1);
-            }
           } else {
             o.mesh.rotation.y = Math.max(0, diff * 0.08);
           }
         }
       }
 
-      // Collision check (player is at z = 0)
       const zOverlap = Math.abs(o.z) < o.depth * 0.5 + 0.35;
-      const xOverlap = Math.abs(o.mesh.position.x - this.playerX) < o.width * 0.5 + pHalfW;
+      const xDist = Math.abs(o.mesh.position.x - this.playerX);
+      const xOverlap = xDist < o.width * 0.5 + pHalfW;
 
-      if (zOverlap && xOverlap) {
+      if (!o.passed && zOverlap && xOverlap) {
         const yOverlap = pMaxY > o.minY + 0.08 && pMinY < o.maxY - 0.08;
         if (yOverlap) {
           if (this.chaiTimer > 0) {
-            // CHAI RUSH SMASH!
             o.smashed = true;
             o.velY = 14 + Math.random() * 6;
             o.velX = (Math.random() - 0.5) * 14;
@@ -939,8 +1019,20 @@ export class IndianRunnerGame {
             this.bonusScore += 150;
             this.shakeTimer = 0.16;
             sound.playCrash();
-            this.emitBurst(o.mesh.position.x, 1, 0, 0xffd54f, 12);
+            this.emitBurst(o.mesh.position.x, 1, 0, 0xffd54f, 6);
             this.cb.onToast('💥 CHAI SMASH! +150');
+          } else if (
+            o.kind !== 'poop' &&
+            o.kind !== 'pothole' &&
+            (Math.abs(dx) > 0.35 || xDist > o.width * 0.42) &&
+            this.gangsterChaseTimer <= 0
+          ) {
+            // Subway-Surfers style SIDE STUMBLE -> Gangsters roar right behind you!
+            o.passed = true;
+            this.gangsterChaseTimer = 7.0;
+            this.shakeTimer = 0.25;
+            sound.playViralScream();
+            this.cb.onToast('⚠️ STUMBLED! GANGSTERS ON YOUR TAIL!');
           } else {
             this.triggerGameOver(o.kind);
             return;
@@ -948,7 +1040,6 @@ export class IndianRunnerGame {
         }
       }
 
-      // Near-miss bonus when jumping cleanly over cow or car
       if (!o.passed && o.z > 1.4) {
         o.passed = true;
         if ((o.kind === 'cow' || o.kind === 'car') && Math.abs(o.mesh.position.x - this.playerX) < 1.2) {
@@ -964,23 +1055,26 @@ export class IndianRunnerGame {
       }
     }
 
-    // Update collectibles (Swept Z + generous jump-arc overlap + magnetic pull)
+    // Collectibles & Superpowers
     for (let i = this.collectibles.length - 1; i >= 0; i--) {
       const c = this.collectibles[i];
       c.z += dz;
       c.mesh.position.z = c.z;
       c.mesh.rotation.z += dt * 4;
-      if (c.kind === 'chai') c.mesh.rotation.y += dt * 3;
+      if (c.kind !== 'coin') c.mesh.rotation.y += dt * 3;
 
       const xDist = Math.abs(c.mesh.position.x - this.playerX);
-      // Slight magnetic pull when close so jump-arc coins never miss mid-air!
-      if (!c.collected && c.z > -3.5 && c.z < 1.5 && xDist < 1.55) {
+      if (!c.collected && c.kind === 'coin' && this.magnetTimer > 0 && c.z > -18 && c.z < 2) {
+        c.mesh.position.x += (this.playerX - c.mesh.position.x) * Math.min(1, dt * 14);
+        c.y += (this.playerY + 1.0 - c.y) * Math.min(1, dt * 14);
+        c.mesh.position.y = c.y;
+      } else if (!c.collected && c.z > -3.5 && c.z < 1.5 && xDist < 1.55) {
         c.mesh.position.x += (this.playerX - c.mesh.position.x) * Math.min(1, dt * 12);
       }
 
       const zHit = c.z >= -1.35 && c.z <= 1.35 + dz;
       const xHit = Math.abs(c.mesh.position.x - this.playerX) < 1.25;
-      const yHit = c.y >= this.playerY - 0.5 && c.y <= this.playerY + 2.55;
+      const yHit = c.y >= this.playerY - 0.6 && c.y <= this.playerY + 2.6;
 
       if (!c.collected && zHit && xHit && yHit) {
         c.collected = true;
@@ -989,13 +1083,26 @@ export class IndianRunnerGame {
           this.coins += 1;
           this.bonusScore += 15 * mult;
           sound.playCoin();
-          this.emitBurst(this.playerX, c.y, 0, 0xffd54f, 4);
-        } else {
+        } else if (c.kind === 'chai') {
           this.chaiTimer = 5.5;
           this.bonusScore += 100;
           sound.playChai();
           this.cb.onToast('☕ CHAI RUSH! 2X & SMASH!');
-          this.emitBurst(this.playerX, 1, 0, 0xff9800, 10);
+        } else if (c.kind === 'jetpack') {
+          this.jetpackTimer = 5.5;
+          this.bonusScore += 150;
+          sound.playRocket();
+          this.cb.onToast('🚀 DIWALI ROCKET FLY!');
+        } else if (c.kind === 'magnet') {
+          this.magnetTimer = 7.0;
+          this.bonusScore += 100;
+          sound.playChai();
+          this.cb.onToast('🧲 DADI KA MAGNET! PAISA HI PAISA!');
+        } else if (c.kind === 'spring') {
+          this.springTimer = 7.0;
+          this.bonusScore += 100;
+          sound.playJump();
+          this.cb.onToast('🩴 SUPER CHAPPAL JUMP!');
         }
         this.collectibles.splice(i, 1);
         continue;
@@ -1007,7 +1114,6 @@ export class IndianRunnerGame {
       }
     }
 
-    // Update particles
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life -= dt;
@@ -1022,7 +1128,6 @@ export class IndianRunnerGame {
       }
     }
 
-    // Dynamic camera follow + speed FOV + shake
     let shakeX = 0;
     let shakeY = 0;
     if (this.shakeTimer > 0) {
@@ -1031,10 +1136,10 @@ export class IndianRunnerGame {
       shakeY = (Math.random() - 0.5) * 0.45;
     }
     this.camera.position.x = this.playerX * 0.55 + shakeX;
-    this.camera.position.y = 4.4 + this.playerY * 0.35 + shakeY;
+    this.camera.position.y = 4.4 + this.playerY * 0.45 + shakeY;
     this.camera.fov = 62 + Math.min(12, (this.speed - 18) * 0.45);
     this.camera.updateProjectionMatrix();
-    this.camera.lookAt(this.playerX * 0.3, 1.5 + this.playerY * 0.3, -8);
+    this.camera.lookAt(this.playerX * 0.3, 1.5 + this.playerY * 0.45, -8);
 
     const score = Math.floor(this.distance * mult) + this.bonusScore;
     this.cb.onHudUpdate({
@@ -1047,13 +1152,18 @@ export class IndianRunnerGame {
   }
 
   private animatePlayer(dt: number): void {
-    // Smooth scale for sliding
     const targetScaleY = this.isSliding ? 0.52 : 1;
     const targetScaleX = this.isSliding ? 1.18 : 1;
     this.player.body.scale.y += (targetScaleY - this.player.body.scale.y) * Math.min(1, dt * 18);
     this.player.body.scale.x += (targetScaleX - this.player.body.scale.x) * Math.min(1, dt * 18);
 
-    if (this.isJumping) {
+    if (this.jetpackTimer > 0) {
+      this.player.body.rotation.x = -0.35;
+      this.player.leftLeg.rotation.x = 0.25;
+      this.player.rightLeg.rotation.x = 0.25;
+      this.player.leftArm.rotation.x = -2.2;
+      this.player.rightArm.rotation.x = -2.2;
+    } else if (this.isJumping) {
       this.player.body.rotation.x = 0.08;
       this.player.leftLeg.rotation.x = 0.65;
       this.player.rightLeg.rotation.x = -0.55;
@@ -1092,6 +1202,7 @@ export class IndianRunnerGame {
     this.state = 'DYING';
     this.deathTimer = 2.15;
     this.deathKind = kind;
+    this.player.jetpack.visible = false;
     sound.stopBeat();
     this.cb.onCarWarning(false);
 
@@ -1100,8 +1211,8 @@ export class IndianRunnerGame {
       this.cb.onToast('🐄 MOOOO! DISRESPECTED!');
     } else if (kind === 'poop') {
       sound.playSplat();
-      sound.playScream();
-      this.cb.onToast('💩 NOOOOO!! GAU MATA WHY?!');
+      sound.playViralScream();
+      this.cb.onToast('💩 AAAHHHHH!! GAU MATA WHY?!');
     } else if (kind === 'pothole') {
       sound.playSplat();
       this.cb.onToast('🕳️ BYE BYE ANKLES!');
@@ -1113,14 +1224,12 @@ export class IndianRunnerGame {
 
   private updateDying(dt: number): void {
     this.deathTimer -= dt;
-    const elapsed = 2.15 - this.deathTimer; // 0 -> 2.15s
+    const elapsed = 2.15 - this.deathTimer;
     const px = this.playerX;
 
-    // Reset scale
     this.player.body.scale.set(1, 1, 1);
 
     if (this.deathKind === 'poop') {
-      // Turn to face camera (+Z), drop to knees, look up at sky & scream!
       this.player.body.rotation.y = Math.min(Math.PI, elapsed * 9);
       this.player.body.rotation.x = 0;
       this.player.group.position.y = Math.max(-0.36, -elapsed * 1.2);
@@ -1128,16 +1237,13 @@ export class IndianRunnerGame {
       this.player.rightLeg.rotation.x = 1.3;
       this.player.leftKnee.rotation.x = -1.4;
       this.player.rightKnee.rotation.x = -1.4;
-      // Head thrown back looking at sky!
       this.player.head.rotation.x = -0.85;
-      // Arms raised shaking in despair
       const shake = Math.sin(elapsed * 26) * 0.2;
       this.player.leftArm.rotation.x = -2.6 + shake;
       this.player.rightArm.rotation.x = -2.6 - shake;
       this.player.leftArm.rotation.z = -0.4;
       this.player.rightArm.rotation.z = 0.4;
 
-      // Camera: dramatic zoom IN to horrified face (0..0.75s), then zoom OUT (0.75..2.15s)!
       if (elapsed < 0.75) {
         const k = elapsed / 0.75;
         this.camera.position.set(px, 2.0 - k * 0.55, 4.5 - k * 2.55);
@@ -1147,7 +1253,6 @@ export class IndianRunnerGame {
       }
       this.camera.lookAt(px, 1.25, 0);
     } else if (this.deathKind === 'car' || this.deathKind === 'auto' || this.deathKind === 'bike') {
-      // Launched spinning into the air!
       this.player.group.position.y = Math.max(0, Math.sin(Math.min(1, elapsed / 1.5) * Math.PI) * 4.2);
       this.player.body.rotation.x -= dt * 7.5;
       this.player.body.rotation.z += dt * 4.5;
@@ -1156,7 +1261,6 @@ export class IndianRunnerGame {
       this.camera.position.set(px + 1.5, 3.2 + elapsed * 1.4, 5.5 + elapsed * 2.2);
       this.camera.lookAt(px, this.player.group.position.y + 0.8, 0);
     } else if (this.deathKind === 'pothole') {
-      // Sinks into the pothole waving hands goodbye!
       this.player.body.rotation.y = Math.min(Math.PI, elapsed * 8);
       this.player.group.position.y = Math.max(-1.25, -elapsed * 1.4);
       this.player.leftArm.rotation.x = -2.8 + Math.sin(elapsed * 18) * 0.3;
@@ -1164,7 +1268,6 @@ export class IndianRunnerGame {
       this.camera.position.set(px, 2.2 + elapsed * 1.5, 3.2 + elapsed * 2.5);
       this.camera.lookAt(px, 0.5, 0);
     } else {
-      // Cow / Cart / Barrier: sits down sad holding head, camera zooms in then out!
       this.player.body.rotation.y = Math.min(Math.PI, elapsed * 8);
       this.player.group.position.y = Math.max(-0.42, -elapsed * 1.1);
       this.player.leftLeg.rotation.x = -1.45;

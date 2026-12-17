@@ -201,6 +201,57 @@ class SoundEngine {
     osc.stop(now + 1.46);
   }
 
+  public playViralScream(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const lfo = ctx.createOscillator();
+    const lfoGain = ctx.createGain();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+
+    // High-pitched viral comedic "AAAHHHHH!!" scream
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(560, now);
+    osc.frequency.exponentialRampToValueAtTime(1080, now + 0.14);
+    osc.frequency.setValueAtTime(1040, now + 0.55);
+    osc.frequency.exponentialRampToValueAtTime(720, now + 0.95);
+
+    lfo.frequency.setValueAtTime(22, now);
+    lfoGain.gain.setValueAtTime(35, now);
+    lfo.connect(lfoGain).connect(osc.frequency);
+
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1450, now);
+    filter.Q.setValueAtTime(1.8, now);
+
+    gain.gain.setValueAtTime(0.24, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.98);
+
+    osc.connect(filter).connect(gain).connect(ctx.destination);
+    lfo.start(now);
+    osc.start(now);
+    lfo.stop(now + 1.0);
+    osc.stop(now + 1.0);
+  }
+
+  public playRocket(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(180, now);
+    osc.frequency.exponentialRampToValueAtTime(880, now + 0.45);
+    g.gain.setValueAtTime(0.18, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+    osc.connect(g).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.5);
+  }
+
   public playCrash(): void {
     const ctx = this.ensureCtx();
     if (!ctx) return;
