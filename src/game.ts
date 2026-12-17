@@ -728,11 +728,15 @@ export class IndianRunnerGame {
       p.z += dz + p.walkSpeed * dt;
       p.rig.mesh.position.z = p.z;
       p.phase += dt * 9;
-      const swing = Math.sin(p.phase) * 0.5;
+      const swing = Math.sin(p.phase) * 0.55;
       p.rig.leftLeg.rotation.x = swing;
       p.rig.rightLeg.rotation.x = -swing;
-      p.rig.leftArm.rotation.x = -swing * 0.8;
-      p.rig.rightArm.rotation.x = swing * 0.8;
+      p.rig.leftKnee.rotation.x = Math.max(0, -swing * 0.9);
+      p.rig.rightKnee.rotation.x = Math.max(0, swing * 0.9);
+      p.rig.leftArm.rotation.x = -swing * 0.7;
+      p.rig.rightArm.rotation.x = swing * 0.7;
+      p.rig.leftElbow.rotation.x = -0.35;
+      p.rig.rightElbow.rotation.x = -0.35;
       if (p.z > 14) {
         this.scene.remove(p.rig.mesh);
         this.pedestrians.splice(i, 1);
@@ -749,8 +753,12 @@ export class IndianRunnerGame {
         const bounce = Math.abs(Math.sin(t + idx * 1.1)) * 0.22;
         d.group.position.y = 0.7 + bounce;
         d.group.rotation.z = Math.sin(t * 0.7 + idx) * 0.12;
-        d.leftArm.rotation.z = -0.6 - Math.sin(t * 1.4 + idx) * 0.8;
-        d.rightArm.rotation.z = 0.6 + Math.cos(t * 1.4 + idx) * 0.8;
+        d.leftArm.rotation.z = -1.9 - Math.sin(t * 1.4 + idx) * 0.65;
+        d.rightArm.rotation.z = 1.9 + Math.cos(t * 1.4 + idx) * 0.65;
+        d.leftElbow.rotation.z = -0.5;
+        d.rightElbow.rotation.z = 0.5;
+        d.leftKnee.rotation.x = bounce * 1.4;
+        d.rightKnee.rotation.x = bounce * 1.4;
       });
       if (r.z > 18) {
         this.scene.remove(r.rig.mesh);
@@ -1030,19 +1038,31 @@ export class IndianRunnerGame {
     if (this.isJumping) {
       this.player.leftLeg.rotation.x = 0.65;
       this.player.rightLeg.rotation.x = -0.55;
-      this.player.leftArm.rotation.x = -1.2;
-      this.player.rightArm.rotation.x = -1.2;
+      this.player.leftKnee.rotation.x = 0.85;
+      this.player.rightKnee.rotation.x = 0.45;
+      this.player.leftArm.rotation.x = -1.1;
+      this.player.rightArm.rotation.x = -1.1;
+      this.player.leftElbow.rotation.x = -0.6;
+      this.player.rightElbow.rotation.x = -0.6;
     } else if (this.isSliding) {
       this.player.leftLeg.rotation.x = -1.1;
       this.player.rightLeg.rotation.x = -1.1;
+      this.player.leftKnee.rotation.x = 0.2;
+      this.player.rightKnee.rotation.x = 0.2;
       this.player.leftArm.rotation.x = 0.8;
       this.player.rightArm.rotation.x = 0.8;
+      this.player.leftElbow.rotation.x = -0.3;
+      this.player.rightElbow.rotation.x = -0.3;
     } else {
       const s = Math.sin(this.runCycle);
       this.player.leftLeg.rotation.x = s * 0.85;
       this.player.rightLeg.rotation.x = -s * 0.85;
+      this.player.leftKnee.rotation.x = Math.max(0.08, -s * 1.05);
+      this.player.rightKnee.rotation.x = Math.max(0.08, s * 1.05);
       this.player.leftArm.rotation.x = -s * 0.75;
       this.player.rightArm.rotation.x = s * 0.75;
+      this.player.leftElbow.rotation.x = -0.85 - Math.max(0, s * 0.35);
+      this.player.rightElbow.rotation.x = -0.85 - Math.max(0, -s * 0.35);
     }
   }
 
