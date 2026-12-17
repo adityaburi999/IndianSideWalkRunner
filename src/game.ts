@@ -1,0 +1,857 @@
+import * as THREE from 'three';
+import {
+  createAutoRickshaw,
+  createChaiCart,
+  createChaiPowerup,
+  createCoin,
+  createCow,
+  createCrashingCar,
+  createOverheadBarrier,
+  createPlayer,
+  createPothole,
+  createStreetSegment,
+  PlayerRig,
+} from './assets3d';
+import { sound } from './audio';
+
+export type GameState = 'START' | 'PLAYING' | 'PAUSED' | 'GAMEOVER';
+
+type ObstacleKind = 'cow' | 'car' | 'pothole' | 'auto' | 'cart' | 'barrier';
+
+interface ObstacleEntity {
+  kind: ObstacleKind;
+  mesh: THREE.Group;
+  lane: number; // 0, 1, 2
+  z: number;
+  width: number;
+  depth: number;
+  minY: number; // bottom of hitbox
+  maxY: number; // top of hitbox (jumpable if playerY >= maxY - 0.15)
+  passed: boolean;
+  smashed: boolean;
+  velY?: number;
+  velX?: number;
+  rotSpeed?: number;
+  // Special behaviors
+  tail?: THREE.Mesh;
+  startX?: number;
+  targetX?: number;
+  swerveTriggered?: boolean;
+  cowWalkDir?: number;
+}
+
+interface CollectibleEntity {
+  kind: 'coin' | 'chai';
+  mesh: THREE.Object3D;
+  lane: number;
+  y: number;
+  z: number;
+  collected: boolean;
+}
+
+interface Particle {
+  mesh: THREE.Mesh;
+  vx: number;
+  vy: number;
+  vz: number;
+  life: number;
+}
+
+const LANE_X = [-2.4, 0, 2.4];
+const SEG_LEN = 24;
+const NUM_SEGS = 7;
+
+const TROLL_REASONS: Record<ObstacleKind, string[]> = {
+  cow: [
+    'Moo-ve over! You disturbed the boss of the sidewalk.',
+    'Gau Mata said: "No VIP pass for you today!"',
+    'Tried to outrun a sacred cow on a footpath. Bold choice.',
+  ],
+  car: [
+    'Selmon Bhai moment! Look both ways even on the footpath!',
+    'That car really wanted your parking spot on the sidewalk.',
+    'Surprise road-to-footpath drift! Better jump higher next time.',
+  ],
+  pothole: [
+    'Welcome to Indian Roads! Watch that 4-foot pothole.',
+    'Fell straight into a BMC surprise pit!',
+    'Gravity: 1, Your Ankles: 0.',
+  ],
+  auto: [
+    'Auto-wala said: "Meter down, game over!"',
+    'Squeezed by a 3-wheeler on a 2-wheeler footpath.',
+    '"Bhaiya side do!" — Famous last words.',
+  ],
+  cart: [
+    'Spilled Sharma ji ki special Cutting Chai!',
+    'Crashed into the chai tapri. Everyone is judging you.',
+    'No free samosas for crashing the cart!',
+  ],
+  barrier: [
+    'BONK! "Metro Work in Progress" — try sliding next time!',
+    'Headbutted a metal barricade at 40 km/h.',
+    'Swipe DOWN to duck, my friend!',
+  ],
+};
+
+export interface GameCallbacks {
+  onHudUpdate: (data: {
+    score: number;
+    distance: number;
+    coins: number;
+    multiplier: number;
+    chaiRatio: number;
+  }) => void;
+  onToast: (text: string) => void;
+  onCarWarning: (show: boolean) => void;
+  onGameOver: (data: {
+    score: number;
+    distance: number;
+    coins: number;
+    best: number;
+    isNewBest: boolean;
+    reason: string;
+  }) => void;
+}
+
+export class IndianRunnerGame {
+  private canvas: HTMLCanvasElement;
+  private cb: GameCallbacks;
+
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private renderer: THREE.WebGLRenderer;
+
+  private player: PlayerRig;
+  private segments: THREE.Group[] = [];
+  private obstacles: ObstacleEntity[] = [];
+  private collectibles: CollectibleEntity[] = [];
+  private particles: Particle[] = [];
+
+  public state: GameState = 'START';
+  private rafId = 0;
+  private lastTime = 0;
+
+  // Player physics
+  private lane = 1;
+  private playerX = 0;
+  private playerY = 0;
+  private velY = 0;
+  private isJumping = false;
+  private isSliding = false;
+  private slideTimer = 0;
+  private jumpBufferTimer = 0;
+  private runCycle = 0;
+
+  // World & scoring
+  private speed = 18;
+  private distance = 0;
+  private bonusScore = 0;
+  private coins = 0;
+  private bestScore = 0;
+  private chaiTimer = 0;
+  private spawnZ = -42;
+  private shakeTimer = 0;
+  private warningTimer = 0;
+
+  // Touch input
+  private touchStartX = 0;
+  private touchStartY = 0;
+  private touchHandled = false;
+
+  constructor(canvas: HTMLCanvasElement, cb: GameCallbacks) {
+    this.canvas = canvas;
+    this.cb = cb;
+    this.bestScore = Number(localStorage.getItem('isr_best') || '0');
+
+    // Scene setup (warm golden-hour Indian evening sky)
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x281845);
+    this.scene.fog = new THREE.FogExp2(0x281845, 0.0125);
+
+    this.camera = new THREE.PerspectiveCamera(
+      62,
+      window.innerWidth / window.innerHeight,
+      0.1,
+      160
+    );
+    this.camera.position.set(0, 4.4, 7.2);
+    this.camera.lookAt(0, 1.5, -8);
+
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    this.setupLights();
+    this.setupEnvironment();
+
+    this.player = createPlayer();
+    this.scene.add(this.player.group);
+
+    this.bindEvents();
+    this.lastTime = performance.now();
+    this.loop(this.lastTime);
+  }
+
+  public getBestScore(): number {
+    return this.bestScore;
+  }
+
+  private setupLights(): void {
+    const hemi = new THREE.HemisphereLight(0xffd180, 0x311b92, 0.85);
+    this.scene.add(hemi);
+
+    const sun = new THREE.DirectionalLight(0xffb74d, 1.35);
+    sun.position.set(12, 22, 10);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.near = 1;
+    sun.shadow.camera.far = 70;
+    sun.shadow.camera.left = -16;
+    sun.shadow.camera.right = 16;
+    sun.shadow.camera.top = 20;
+    sun.shadow.camera.bottom = -20;
+    this.scene.add(sun);
+  }
+
+  private setupEnvironment(): void {
+    for (let i = 0; i < NUM_SEGS; i++) {
+      const seg = createStreetSegment(SEG_LEN);
+      seg.position.z = -i * SEG_LEN + 10;
+      this.segments.push(seg);
+      this.scene.add(seg);
+    }
+  }
+
+  private bindEvents(): void {
+    window.addEventListener('resize', () => {
+      this.camera.aspect = window.innerWidth / window.innerHeight;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // Keyboard controls
+    window.addEventListener('keydown', (e) => {
+      if (this.state !== 'PLAYING') return;
+      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') this.moveLane(-1);
+      if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') this.moveLane(1);
+      if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W' || e.key === ' ') this.jump();
+      if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') this.slide();
+    });
+
+    // Touch swipe controls (low-latency)
+    this.canvas.addEventListener(
+      'touchstart',
+      (e) => {
+        if (this.state !== 'PLAYING') return;
+        const t = e.touches[0];
+        this.touchStartX = t.clientX;
+        this.touchStartY = t.clientY;
+        this.touchHandled = false;
+      },
+      { passive: true }
+    );
+
+    this.canvas.addEventListener(
+      'touchmove',
+      (e) => {
+        if (this.state !== 'PLAYING' || this.touchHandled) return;
+        const t = e.touches[0];
+        const dx = t.clientX - this.touchStartX;
+        const dy = t.clientY - this.touchStartY;
+        const threshold = 26;
+
+        if (Math.abs(dx) > threshold || Math.abs(dy) > threshold) {
+          this.touchHandled = true;
+          if (Math.abs(dx) > Math.abs(dy)) {
+            this.moveLane(dx > 0 ? 1 : -1);
+          } else if (dy < 0) {
+            this.jump();
+          } else {
+            this.slide();
+          }
+        }
+      },
+      { passive: true }
+    );
+  }
+
+  public start(): void {
+    sound.unlock();
+    this.resetWorld();
+    this.state = 'PLAYING';
+    sound.startBeat();
+  }
+
+  public pause(): void {
+    if (this.state === 'PLAYING') {
+      this.state = 'PAUSED';
+      sound.stopBeat();
+    }
+  }
+
+  public resume(): void {
+    if (this.state === 'PAUSED') {
+      this.state = 'PLAYING';
+      this.lastTime = performance.now();
+      sound.startBeat();
+    }
+  }
+
+  private resetWorld(): void {
+    this.obstacles.forEach((o) => this.scene.remove(o.mesh));
+    this.collectibles.forEach((c) => this.scene.remove(c.mesh));
+    this.particles.forEach((p) => this.scene.remove(p.mesh));
+    this.obstacles = [];
+    this.collectibles = [];
+    this.particles = [];
+
+    this.lane = 1;
+    this.playerX = 0;
+    this.playerY = 0;
+    this.velY = 0;
+    this.isJumping = false;
+    this.isSliding = false;
+    this.slideTimer = 0;
+    this.jumpBufferTimer = 0;
+
+    this.player.group.position.set(0, 0, 0);
+    this.player.group.rotation.set(0, 0, 0);
+    this.player.body.scale.set(1, 1, 1);
+    this.player.aura.visible = false;
+
+    this.speed = 18.5;
+    this.distance = 0;
+    this.bonusScore = 0;
+    this.coins = 0;
+    this.chaiTimer = 0;
+    this.spawnZ = -40;
+    this.shakeTimer = 0;
+    this.warningTimer = 0;
+    this.cb.onCarWarning(false);
+
+    // Pre-populate initial obstacles
+    for (let i = 0; i < 4; i++) {
+      this.spawnWave();
+    }
+  }
+
+  private moveLane(dir: -1 | 1): void {
+    const next = Math.max(0, Math.min(2, this.lane + dir));
+    if (next !== this.lane) {
+      this.lane = next;
+    }
+  }
+
+  private jump(): void {
+    if (!this.isJumping) {
+      this.isJumping = true;
+      this.isSliding = false;
+      this.velY = 14.8;
+      sound.playJump();
+      this.emitBurst(this.playerX, 0.2, 0, 0xd7ccc8, 6);
+    } else {
+      this.jumpBufferTimer = 0.16;
+    }
+  }
+
+  private slide(): void {
+    if (this.isJumping) {
+      // Fast-fall!
+      this.velY = Math.min(this.velY, -24);
+    }
+    this.isSliding = true;
+    this.slideTimer = 0.65;
+    sound.playSlide();
+  }
+
+  private spawnWave(): void {
+    const gap = Math.max(15, 25 - (this.speed - 18) * 0.28);
+    const z = this.spawnZ;
+    this.spawnZ -= gap;
+
+    const roll = Math.random();
+    const lane = Math.floor(Math.random() * 3);
+
+    // Choose obstacle type with higher weight on Cows & Crashing Cars!
+    if (roll < 0.26) {
+      // Sacred Cow (sometimes walks sideways!)
+      this.addObstacle('cow', lane, z);
+      this.spawnCoinArc(lane, z, true);
+    } else if (roll < 0.46 && this.distance > 40) {
+      // Crashing Car swerving from the road onto sidewalk!
+      this.addObstacle('car', lane, z);
+      this.spawnCoinArc(lane, z, true);
+    } else if (roll < 0.62) {
+      // Pothole (jump over)
+      this.addObstacle('pothole', lane, z);
+      this.spawnCoinLine((lane + 1) % 3, z);
+    } else if (roll < 0.76) {
+      // Overhead Barrier (slide under)
+      this.addObstacle('barrier', lane, z);
+      this.spawnCoinLine(lane, z);
+    } else if (roll < 0.90) {
+      // Auto-Rickshaw + maybe a cow in another lane!
+      this.addObstacle('auto', lane, z);
+      if (this.distance > 120 && Math.random() < 0.55) {
+        const other = (lane + 1 + Math.floor(Math.random() * 2)) % 3;
+        this.addObstacle('cow', other, z - 2);
+      }
+      const freeLane = [0, 1, 2].find((l) => l !== lane) ?? 0;
+      this.spawnCoinLine(freeLane, z);
+    } else {
+      // Chai Cart
+      this.addObstacle('cart', lane, z);
+      if (Math.random() < 0.35) {
+        const freeLane = (lane + 1) % 3;
+        this.addPowerup(freeLane, z);
+      }
+    }
+  }
+
+  private addObstacle(kind: ObstacleKind, lane: number, z: number): void {
+    let mesh: THREE.Group;
+    let width = 1.4;
+    let depth = 1.4;
+    let minY = 0;
+    let maxY = 1.2;
+    let tail: THREE.Mesh | undefined;
+    let startX = LANE_X[lane];
+    let targetX = LANE_X[lane];
+
+    switch (kind) {
+      case 'cow': {
+        const c = createCow();
+        mesh = c.mesh;
+        tail = c.tail;
+        width = 1.45;
+        depth = 1.5;
+        maxY = 1.25;
+        break;
+      }
+      case 'car': {
+        mesh = createCrashingCar(Math.random() < 0.45);
+        // Starts on the adjacent road on the right, swerves onto target lane!
+        startX = 9.5;
+        targetX = LANE_X[lane];
+        mesh.rotation.y = 0.25;
+        width = 1.65;
+        depth = 2.8;
+        maxY = 1.25; // Jumpable over the hood!
+        break;
+      }
+      case 'pothole': {
+        mesh = createPothole();
+        width = 1.3;
+        depth = 1.3;
+        maxY = 0.72;
+        break;
+      }
+      case 'auto': {
+        mesh = createAutoRickshaw();
+        width = 1.45;
+        depth = 2.1;
+        maxY = 2.3; // Must dodge
+        break;
+      }
+      case 'cart': {
+        mesh = createChaiCart();
+        width = 1.55;
+        depth = 1.4;
+        maxY = 2.5; // Must dodge
+        break;
+      }
+      case 'barrier': {
+        mesh = createOverheadBarrier();
+        width = 1.8;
+        depth = 0.6;
+        minY = 1.15; // Slide under!
+        maxY = 2.5;
+        break;
+      }
+    }
+
+    mesh.position.set(startX, 0, z);
+    this.scene.add(mesh);
+
+    this.obstacles.push({
+      kind,
+      mesh,
+      lane,
+      z,
+      width,
+      depth,
+      minY,
+      maxY,
+      passed: false,
+      smashed: false,
+      tail,
+      startX,
+      targetX,
+      swerveTriggered: false,
+      cowWalkDir: kind === 'cow' && this.distance > 160 && Math.random() < 0.35 ? (lane === 0 ? 1 : -1) : 0,
+    });
+  }
+
+  private spawnCoinArc(lane: number, z: number, high: boolean): void {
+    for (let i = -2; i <= 2; i++) {
+      const mesh = createCoin();
+      const y = high ? 2.2 - Math.abs(i) * 0.35 : 0.75;
+      const cz = z + i * 1.4;
+      mesh.position.set(LANE_X[lane], y, cz);
+      this.scene.add(mesh);
+      this.collectibles.push({ kind: 'coin', mesh, lane, y, z: cz, collected: false });
+    }
+  }
+
+  private spawnCoinLine(lane: number, z: number): void {
+    for (let i = -1; i <= 2; i++) {
+      const mesh = createCoin();
+      const cz = z + i * 1.6;
+      mesh.position.set(LANE_X[lane], 0.75, cz);
+      this.scene.add(mesh);
+      this.collectibles.push({ kind: 'coin', mesh, lane, y: 0.75, z: cz, collected: false });
+    }
+  }
+
+  private addPowerup(lane: number, z: number): void {
+    const mesh = createChaiPowerup();
+    mesh.position.set(LANE_X[lane], 0.7, z);
+    this.scene.add(mesh);
+    this.collectibles.push({ kind: 'chai', mesh, lane, y: 0.7, z, collected: false });
+  }
+
+  private emitBurst(x: number, y: number, z: number, color: number, count: number): void {
+    const geo = new THREE.BoxGeometry(0.16, 0.16, 0.16);
+    const mat = new THREE.MeshBasicMaterial({ color });
+    for (let i = 0; i < count; i++) {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      this.scene.add(m);
+      this.particles.push({
+        mesh: m,
+        vx: (Math.random() - 0.5) * 7,
+        vy: Math.random() * 6 + 2,
+        vz: (Math.random() - 0.5) * 7,
+        life: 0.55 + Math.random() * 0.25,
+      });
+    }
+  }
+
+  private loop = (now: number): void => {
+    this.rafId = requestAnimationFrame(this.loop);
+    const dt = Math.min(0.05, (now - this.lastTime) / 1000);
+    this.lastTime = now;
+
+    if (this.state === 'PLAYING') {
+      this.updatePlaying(dt);
+    } else if (this.state === 'START') {
+      this.runCycle += dt * 6;
+      this.animatePlayer(dt);
+      this.camera.position.x = Math.sin(now * 0.0008) * 0.6;
+      this.camera.lookAt(0, 1.5, -8);
+    }
+
+    this.renderer.render(this.scene, this.camera);
+  };
+
+  private updatePlaying(dt: number): void {
+    // Speed & distance ramp
+    this.speed = Math.min(44, this.speed + dt * 0.38);
+    const mult = this.chaiTimer > 0 ? 2 : 1;
+    const dz = this.speed * dt;
+    this.distance += dz;
+    this.spawnZ += dz;
+
+    if (this.chaiTimer > 0) {
+      this.chaiTimer = Math.max(0, this.chaiTimer - dt);
+      this.player.aura.visible = true;
+      this.player.aura.rotation.z += dt * 6;
+    } else {
+      this.player.aura.visible = false;
+    }
+
+    if (this.warningTimer > 0) {
+      this.warningTimer -= dt;
+      if (this.warningTimer <= 0) this.cb.onCarWarning(false);
+    }
+
+    // Spawn new waves
+    while (this.spawnZ > -95) {
+      this.spawnWave();
+    }
+
+    // Scroll street segments
+    for (const seg of this.segments) {
+      seg.position.z += dz;
+      if (seg.position.z > SEG_LEN + 10) {
+        seg.position.z -= NUM_SEGS * SEG_LEN;
+      }
+    }
+
+    // Player lateral movement + banking tilt
+    const targetX = LANE_X[this.lane];
+    const dx = targetX - this.playerX;
+    this.playerX += dx * Math.min(1, dt * 15);
+    this.player.group.position.x = this.playerX;
+    this.player.group.rotation.z = -dx * 0.11;
+
+    // Player vertical physics
+    if (this.isJumping) {
+      this.velY -= 38 * dt;
+      this.playerY += this.velY * dt;
+      if (this.playerY <= 0) {
+        this.playerY = 0;
+        this.velY = 0;
+        this.isJumping = false;
+        if (this.jumpBufferTimer > 0) {
+          this.jumpBufferTimer = 0;
+          this.jump();
+        }
+      }
+    }
+    this.player.group.position.y = this.playerY;
+
+    if (this.jumpBufferTimer > 0) this.jumpBufferTimer -= dt;
+
+    // Slide timer
+    if (this.isSliding) {
+      this.slideTimer -= dt;
+      if (this.slideTimer <= 0) this.isSliding = false;
+    }
+
+    this.runCycle += dt * this.speed * 0.65;
+    this.animatePlayer(dt);
+
+    // Player hitbox
+    const pMinY = this.playerY;
+    const pMaxY = this.playerY + (this.isSliding ? 0.85 : 1.85);
+    const pHalfW = 0.42;
+
+    // Update obstacles
+    for (let i = this.obstacles.length - 1; i >= 0; i--) {
+      const o = this.obstacles[i];
+      if (o.smashed) {
+        o.mesh.position.y += (o.velY ?? 12) * dt;
+        o.mesh.position.x += (o.velX ?? 0) * dt;
+        o.mesh.position.z -= 25 * dt;
+        o.mesh.rotation.x += (o.rotSpeed ?? 8) * dt;
+        o.mesh.rotation.z += (o.rotSpeed ?? 6) * dt;
+        if (o.mesh.position.y > 22) {
+          this.scene.remove(o.mesh);
+          this.obstacles.splice(i, 1);
+        }
+        continue;
+      }
+
+      o.z += dz;
+      o.mesh.position.z = o.z;
+
+      // Cow tail swish & troll sideways walk
+      if (o.kind === 'cow') {
+        if (o.tail) o.tail.rotation.z = Math.sin(this.runCycle * 0.7) * 0.4;
+        if (o.cowWalkDir && o.z > -26 && o.z < -4) {
+          o.mesh.position.x += o.cowWalkDir * dt * 1.4;
+        }
+      }
+
+      // Crashing car swerve from road onto sidewalk!
+      if (o.kind === 'car') {
+        if (!o.swerveTriggered && o.z > -38) {
+          o.swerveTriggered = true;
+          sound.playHorn();
+          this.warningTimer = 1.3;
+          this.cb.onCarWarning(true);
+        }
+        if (o.swerveTriggered && o.targetX !== undefined) {
+          const curX = o.mesh.position.x;
+          const diff = o.targetX - curX;
+          o.mesh.position.x += diff * Math.min(1, dt * 4.5);
+          o.mesh.rotation.y = Math.max(0, diff * 0.08);
+          if (Math.abs(diff) > 0.5 && Math.random() < 0.45) {
+            this.emitBurst(curX, 0.2, o.z, 0xffab00, 1);
+          }
+        }
+      }
+
+      // Collision check (player is at z = 0)
+      const zOverlap = Math.abs(o.z) < o.depth * 0.5 + 0.35;
+      const xOverlap = Math.abs(o.mesh.position.x - this.playerX) < o.width * 0.5 + pHalfW;
+
+      if (zOverlap && xOverlap) {
+        const yOverlap = pMaxY > o.minY + 0.08 && pMinY < o.maxY - 0.08;
+        if (yOverlap) {
+          if (this.chaiTimer > 0) {
+            // CHAI RUSH SMASH!
+            o.smashed = true;
+            o.velY = 14 + Math.random() * 6;
+            o.velX = (Math.random() - 0.5) * 14;
+            o.rotSpeed = 10;
+            this.bonusScore += 150;
+            this.shakeTimer = 0.16;
+            sound.playCrash();
+            this.emitBurst(o.mesh.position.x, 1, 0, 0xffd54f, 12);
+            this.cb.onToast('💥 CHAI SMASH! +150');
+          } else {
+            this.triggerGameOver(o.kind);
+            return;
+          }
+        }
+      }
+
+      // Near-miss bonus when jumping cleanly over cow or car
+      if (!o.passed && o.z > 1.4) {
+        o.passed = true;
+        if ((o.kind === 'cow' || o.kind === 'car') && Math.abs(o.mesh.position.x - this.playerX) < 1.2) {
+          this.bonusScore += o.kind === 'car' ? 100 : 75;
+          sound.playNearMiss();
+          this.cb.onToast(o.kind === 'car' ? '🚗 CAR JUMPER! +100' : '🐄 COW JUMPER! +75');
+        }
+      }
+
+      if (o.z > 14) {
+        this.scene.remove(o.mesh);
+        this.obstacles.splice(i, 1);
+      }
+    }
+
+    // Update collectibles
+    for (let i = this.collectibles.length - 1; i >= 0; i--) {
+      const c = this.collectibles[i];
+      c.z += dz;
+      c.mesh.position.z = c.z;
+      c.mesh.rotation.z += dt * 4;
+      if (c.kind === 'chai') c.mesh.rotation.y += dt * 3;
+
+      if (!c.collected && Math.abs(c.z) < 0.95 && Math.abs(c.mesh.position.x - this.playerX) < 0.95) {
+        if (Math.abs(c.y - (this.playerY + 0.9)) < 1.25) {
+          c.collected = true;
+          this.scene.remove(c.mesh);
+          if (c.kind === 'coin') {
+            this.coins += 1;
+            this.bonusScore += 15 * mult;
+            sound.playCoin();
+            this.emitBurst(this.playerX, c.y, 0, 0xffd54f, 4);
+          } else {
+            this.chaiTimer = 5.5;
+            this.bonusScore += 100;
+            sound.playChai();
+            this.cb.onToast('☕ CHAI RUSH! 2X & SMASH!');
+            this.emitBurst(this.playerX, 1, 0, 0xff9800, 10);
+          }
+          this.collectibles.splice(i, 1);
+          continue;
+        }
+      }
+
+      if (c.z > 12) {
+        this.scene.remove(c.mesh);
+        this.collectibles.splice(i, 1);
+      }
+    }
+
+    // Update particles
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.life -= dt;
+      p.vy -= 18 * dt;
+      p.mesh.position.x += p.vx * dt;
+      p.mesh.position.y += p.vy * dt;
+      p.mesh.position.z += p.vz * dt;
+      p.mesh.scale.setScalar(Math.max(0.01, p.life * 1.5));
+      if (p.life <= 0) {
+        this.scene.remove(p.mesh);
+        this.particles.splice(i, 1);
+      }
+    }
+
+    // Dynamic camera follow + speed FOV + shake
+    let shakeX = 0;
+    let shakeY = 0;
+    if (this.shakeTimer > 0) {
+      this.shakeTimer -= dt;
+      shakeX = (Math.random() - 0.5) * 0.45;
+      shakeY = (Math.random() - 0.5) * 0.45;
+    }
+    this.camera.position.x = this.playerX * 0.55 + shakeX;
+    this.camera.position.y = 4.4 + this.playerY * 0.35 + shakeY;
+    this.camera.fov = 62 + Math.min(12, (this.speed - 18) * 0.45);
+    this.camera.updateProjectionMatrix();
+    this.camera.lookAt(this.playerX * 0.3, 1.5 + this.playerY * 0.3, -8);
+
+    const score = Math.floor(this.distance * mult) + this.bonusScore;
+    this.cb.onHudUpdate({
+      score,
+      distance: Math.floor(this.distance),
+      coins: this.coins,
+      multiplier: mult,
+      chaiRatio: this.chaiTimer / 5.5,
+    });
+  }
+
+  private animatePlayer(dt: number): void {
+    // Smooth scale for sliding
+    const targetScaleY = this.isSliding ? 0.52 : 1;
+    const targetScaleX = this.isSliding ? 1.18 : 1;
+    this.player.body.scale.y += (targetScaleY - this.player.body.scale.y) * Math.min(1, dt * 18);
+    this.player.body.scale.x += (targetScaleX - this.player.body.scale.x) * Math.min(1, dt * 18);
+
+    if (this.isJumping) {
+      this.player.leftLeg.rotation.x = 0.65;
+      this.player.rightLeg.rotation.x = -0.55;
+      this.player.leftArm.rotation.x = -1.2;
+      this.player.rightArm.rotation.x = -1.2;
+    } else if (this.isSliding) {
+      this.player.leftLeg.rotation.x = -1.1;
+      this.player.rightLeg.rotation.x = -1.1;
+      this.player.leftArm.rotation.x = 0.8;
+      this.player.rightArm.rotation.x = 0.8;
+    } else {
+      const s = Math.sin(this.runCycle);
+      this.player.leftLeg.rotation.x = s * 0.85;
+      this.player.rightLeg.rotation.x = -s * 0.85;
+      this.player.leftArm.rotation.x = -s * 0.75;
+      this.player.rightArm.rotation.x = s * 0.75;
+    }
+  }
+
+  private triggerGameOver(kind: ObstacleKind): void {
+    this.state = 'GAMEOVER';
+    sound.stopBeat();
+    if (kind === 'cow') sound.playMoo();
+    sound.playCrash();
+    this.cb.onCarWarning(false);
+
+    const mult = this.chaiTimer > 0 ? 2 : 1;
+    const finalScore = Math.floor(this.distance * mult) + this.bonusScore;
+    const isNewBest = finalScore > this.bestScore;
+    if (isNewBest) {
+      this.bestScore = finalScore;
+      localStorage.setItem('isr_best', String(finalScore));
+    }
+
+    const list = TROLL_REASONS[kind];
+    const reason = list[Math.floor(Math.random() * list.length)];
+
+    this.cb.onGameOver({
+      score: finalScore,
+      distance: Math.floor(this.distance),
+      coins: this.coins,
+      best: this.bestScore,
+      isNewBest,
+      reason,
+    });
+  }
+
+  public destroy(): void {
+    cancelAnimationFrame(this.rafId);
+    sound.stopBeat();
+    this.renderer.dispose();
+  }
+}

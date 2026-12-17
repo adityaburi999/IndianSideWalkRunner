@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <title>Indian Sidewalk Runner</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas"></canvas>
+
+      <!-- In-Game HUD -->
+      <div id="hud" class="hidden">
+        <div class="hud-top">
+          <div class="hud-left">
+            <div class="score-box">
+              <div class="score-label">SCORE</div>
+              <div id="score-val" class="score-val">0</div>
+            </div>
+            <div class="sub-stats">
+              <span id="dist-val">0m</span>
+              <span class="dot">•</span>
+              <span id="coin-val" class="coin-text">₹ 0</span>
+              <span id="mult-badge" class="mult-badge">1x</span>
+            </div>
+          </div>
+          <div class="hud-right">
+            <button id="sound-btn" class="icon-btn" aria-label="Toggle Sound">🔊</button>
+            <button id="pause-btn" class="icon-btn" aria-label="Pause">⏸</button>
+          </div>
+        </div>
+
+        <!-- Chai Rush Bar -->
+        <div id="chai-bar-wrap" class="chai-bar-wrap hidden">
+          <div class="chai-label">☕ CHAI RUSH — 2X &amp; SMASH!</div>
+          <div class="chai-track">
+            <div id="chai-fill" class="chai-fill"></div>
+          </div>
+        </div>
+
+        <!-- Dynamic Popups / Troll Warnings -->
+        <div id="toast-container" class="toast-container"></div>
+        <div id="warning-banner" class="warning-banner hidden">⚠️ CAR SWERVING ON FOOTPATH!</div>
+      </div>
+
+      <!-- Start Screen -->
+      <div id="start-screen" class="overlay">
+        <div class="card start-card">
+          <div class="badge-top">🇮🇳 FOOTPATH EDITION</div>
+          <h1 class="game-title">
+            INDIAN<br />
+            <span class="accent">SIDEWALK</span><br />
+            RUNNER
+          </h1>
+          <p class="tagline">Dodge cows, swerving cars, autos &amp; potholes. Survive the footpath!</p>
+
+          <div class="best-pill">
+            🏆 BEST SCORE: <span id="start-best">0</span>
+          </div>
+
+          <div class="controls-grid">
+            <div class="ctrl-item"><span>⬅️ ➡️</span> Swipe Lane</div>
+            <div class="ctrl-item"><span>⬆️</span> Jump Cow/Car</div>
+            <div class="ctrl-item"><span>⬇️</span> Slide / Fast Fall</div>
+          </div>
+
+          <button id="start-btn" class="primary-btn">TAP TO RUN 🚀</button>
+        </div>
+      </div>
+
+      <!-- Pause Screen -->
+      <div id="pause-screen" class="overlay hidden">
+        <div class="card">
+          <h2>PAUSED</h2>
+          <p class="tagline">Catching your breath at the chai tapri...</p>
+          <button id="resume-btn" class="primary-btn">RESUME</button>
+          <button id="restart-pause-btn" class="secondary-btn">RESTART</button>
+        </div>
+      </div>
+
+      <!-- Game Over Troll Screen -->
+      <div id="gameover-screen" class="overlay hidden">
+        <div class="card gameover-card">
+          <div id="new-best-badge" class="new-best hidden">🔥 NEW HIGH SCORE!</div>
+          <h2 class="go-title">WIPEOUT!</h2>
+          <div id="troll-reason" class="troll-reason">
+            Moo-ve over! You disturbed the boss of the sidewalk.
+          </div>
+
+          <div class="stats-grid">
+            <div class="stat-cell">
+              <div class="stat-k">SCORE</div>
+              <div id="go-score" class="stat-v">0</div>
+            </div>
+            <div class="stat-cell">
+              <div class="stat-k">DISTANCE</div>
+              <div id="go-dist" class="stat-v">0m</div>
+            </div>
+            <div class="stat-cell">
+              <div class="stat-k">RUPEES</div>
+              <div id="go-coins" class="stat-v coin-text">₹ 0</div>
+            </div>
+            <div class="stat-cell">
+              <div class="stat-k">BEST</div>
+              <div id="go-best" class="stat-v">0</div>
+            </div>
+          </div>
+
+          <button id="retry-btn" class="primary-btn">RUN AGAIN 🔄</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
